@@ -69,9 +69,11 @@ DEFAULTS = dict(
     posCool=0,
     # ext: rangeExpire — range box silently ends when its leg end (short: L, long: H) drops out of the range window
     rangeExpire=False,
+    # ext: rangeExcl — range window = previous n bars, current bar excluded (ta.highest(high[1], n))
+    rangeExcl=False,
     # ext: minimum wave size by TF — minLeg × max(1, tfMin)^minLegK, and for tfMin >= 60 at least minLeg60 (%)
     minLegK=0.0, minLeg60=0.0,
-    # ext: sameEndBig — of unfilled boxes sharing the wave end (long: H, short: L) and fast flag, show only the biggest wave
+    # ext: sameEndBig — of unfilled boxes sharing the wave end (long: H, short: L) and fast flag, show only the biggest wave (1 hide, 2 remove)
     sameEndBig=False,
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
@@ -608,9 +610,9 @@ class Sim:
             n = max(50, pround(n * 15.0 / self.tfMin))
             if n > 2900:  # Pine max_bars_back 3000: too long on this TF -> no range box
                 return
-        if not (c["useRange"] and self.bi >= n):
+        if not (c["useRange"] and self.bi >= n + (1 if c["rangeExcl"] else 0)):
             return
-        hs, ls = self.hs[-n:], self.ls[-n:]
+        hs, ls = (self.hs[-n - 1:-1], self.ls[-n - 1:-1]) if c["rangeExcl"] else (self.hs[-n:], self.ls[-n:])
         rgH, rgL = max(hs), min(ls)
         if c["rangeExpire"]:  # ext: a range box ends (no label) once its leg end leaves the range window
             for o in list(self.act) + list(self.pool):
@@ -743,6 +745,8 @@ class Sim:
             self.f_prov(lv)
         if c["useXL"]:
             self.f_prov(3)
+        if c["sameEndBig"] == 2:
+            self.live()  # removes smaller same-end unfilled boxes before fills
         for i in range(24):
             self.f_step(self.act[i])
         for b in list(self.pool):  # Pine `for o in pool` iterates a snapshot of size at loop start
@@ -761,9 +765,16 @@ class Sim:
         lv += [o for o in self.pool if not o.done and (o.fills > 0 or nov or o.qual)]
         if self.cfg["sameEndBig"]:
             def end(o): return o.H if o.dir == 1 else o.L
-            lv = [o for o in lv if o.fills > 0 or not any(
-                o2 is not o and o2.dir == o.dir and o2.fast == o.fast and end(o2) == end(o) and (o2.H - o2.L) > (o.H - o.L)
-                for o2 in lv)]
+            keep = []
+            for o in lv:
+                small = o.fills == 0 and any(
+                    o2 is not o and o2.dir == o.dir and o2.fast == o.fast and end(o2) == end(o) and (o2.H - o2.L) > (o.H - o.L)
+                    for o2 in lv)
+                if not small:
+                    keep.append(o)
+                elif self.cfg["sameEndBig"] == 2:  # 2: the smaller box is removed (cannot fill), not just hidden
+                    o.done = True
+            lv = keep
         return lv
 
     def f_pick(self):

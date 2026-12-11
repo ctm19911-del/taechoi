@@ -1,5 +1,36 @@
 # 쿠박스 재현 — Claude 인수인계 (2026-12-11 15:40 KST)
 
+## ★ 현재 상태 요약 (2026-12-11, 세션 5-13 끝) — 이어받는 모델은 여기부터
+**목표**: 방송인 쿠엉의 TradingView 박스 지표(BTCUSDT.P, Binance)를 재현. 파이썬 포트 `sim/cuong.py`(Pine `cuong_v99.pine` = TV 스크립트 USER;3ce696b54fb44231bc2c2290ad1119b0 v99 이식본)에 실험 토글을 붙여 방송 판독 표본 `samples.csv`(B1–B10, A1–A30, C1–C17)와 대조. 실행: `cd sim && python3 score_min.py` (분봉 B·A 20행), 전체 `score.py`의 `evaluate(cfg)`. 설정은 `sim/startexp.py`의 `BEST`(환경변수 XCFG='{...}'로 덮어쓰기). 데이터 `data/`(Binance 1분봉 10-15~12-10, 초봉 12-03~12-09, BTCX_* = Binance + TV 12-11 00:00–14:16Z). 일치 기준 = 판독가 ±0.05%(`score.py` TOLPCT). 푸시: `git -c push.negotiate=true push -q origin main`. 사용자는 한국어로 답을 원함.
+
+**BEST (sim/startexp.py)** = `DEFAULTS` + `Z`(useZigzag, useXL, useSplitHL=False, needOvl=False, showProv=False) + 아래:
+- 지그재그 레벨 되돌림 %: zzDevS 0.2 / zzDevM 0.5 / zzDevL 1.5 / zzDevX 2.0, zzMinBars 3, 길이 autoLen(lenSi 5, lenMi 12, lenLi 30, lenXi 60)
+- 박스: 일반 0.786/0.886, fastTop **1.13** / 하단 1.27, slBuf 0.5(%R), tp1Ratio 0.53, tp2Ratio 1.13, tpFront 0.04 / tpFrontS 0.01, tpMode 자동(15분 미만 박스 중간 기준), tp2Auto True, minLeg 1.0
+- 체결·수명: onePos True, useArm True(armK 0), killThru 1, revivePiv 2, regenPiv 2, ovlNoFill True, ovlPoolOnly True, maxKeep 10, maxShow 1, showRef True, posGray 2(포지션이 반대 방향까지 회색)
+- 레인지: useRange True, rangeAuto True(rangeLen 500×15분 = **125시간, 유력**)
+- **minLegK 0.3 (채택)**: 최소 파동 = 1% × max(1, TF분)^0.3
+- **sameEndBig 1 (임시 채택)**: 파동 끝점·fast 여부가 같은 미체결 박스는 가장 큰 파동만 표시(2 = 삭제는 D3를 깨서 기각)
+- 꺼져 있는 시험 토글(기본값 유지): ovlFast, zzRevExt(기각), fastTpMid, fastTpFix, posCool(채택 안 함), rangeExpire, rangeExcl, minLeg60, zzScale/zzScaleX(기각), regen/regenEdge, earlyPiv, reTouch/reAway, mergeMin, killFree, ovlMin
+- **실험 기준 EXP** = BEST + ovlFast True + zzDevX **3.0(임시값: 1시간 zzMinBars 부작용 의존)**. D2·D3·C8/C12/C16은 EXP로 맞춤.
+- 주의: Pine v99에는 ovlFast만 있음. fastTop 1.13·minLegK·sameEndBig·rangeAuto 외 새 토글은 파이썬 전용(v100 보류).
+
+**점수 (±0.05%)**
+| 묶음 | BEST | EXP |
+|---|---|---|
+| 분봉 B·A (score_min) | 14/20 | 14/20 |
+| B 전체 | 9/10 (B6 ✗) | 9/10 |
+| A 전체(초봉 포함) | 7/29 (A1 A12 A15 A19 A20 A23 A24) | 7/29 |
+| C (12-06 방송, 초봉·1분) | 2/14 (C8 C15) | 3/14 (C8 C12 C16) |
+| D2 1시간 14:09Z (fast 45543 메인, 일반 박스·라벨 없음) | ✗ | 좌표 ✓, 단 회색(숏 51410 포지션 열림). +rangeExpire+rangeExcl이면 메인·색 ✓, 대신 "롱 종료: 평단(본절)" 라벨 생김 ✗ |
+| D3 3분 14:15:22Z (일반 47236-46744 3/3) | ✗ | ✓ |
+| D4 5분 (작은 파동 46382 박스 있음) | ✓ | ✓ |
+(D 표본은 CSV에 없음 — 5-8·5-9·5-12 절 참고. 스크립트 sim/d3.py, d4_*.py, d5_*.py, d6_minleg.py)
+
+**다음 할 일**
+1. **1시간 레벨1 파동 46815.1→51104.4 fast 박스(46257-45657) 제거**: 쿠엉 1시간엔 없음. 지금은 sameEndBig로 표시만 숨김 → 숏이 끝나면 12-11 07:00Z 체결·08:00Z 본절 라벨이 생겨 D2와 충돌. 1시간 하위 레벨이 12-09 03:00Z 46815.1(2.2% 되돌림)에서 끊기는 문제(5-8). TF별 레벨 구성/되돌림 %를 B3·B/A 유지하며 찾을 것.
+2. **숏 51410-50212(레인지 박스) 종료 확정**: 후보 = rangeExpire(파동 끝점 L 40797.1이 125h 창에서 빠지면 라벨 없이 종료) + rangeExcl(창에서 현재 봉 제외) → 1시간 12-10 19:00Z 종료로 D2 메인 ✓, B/A 불변. 쿠엉 숏 TP(TP1 45961→45933, TP2 39481 ≈ L−0.11R) 공식도 미해명 — 풀면 5·15분 종료 시점(우리는 tp2Auto TP2 12-10 01:45Z)도 검증 가능.
+3. **B6(15분)·A 초봉 행·C 행 개선 후 Pine v100 이식**: 채택분(fastTop 1.13, minLegK 0.3, sameEndBig, ovlFast, rangeAuto)을 Pine에 넣고 서버 계산(run-pine-indicator)으로 파이썬과 대조. v100은 사용자 승인 전까지 보류.
+
 이 파일 + CHANGELOG.md + BROADCAST_SAMPLES.md 세 개로 이어받는다. 기존 Muse 인수인계 문서의 "표본 1"은 날짜·값이 틀렸으니 쓰지 말 것.
 
 ## 도구 (가장 중요)
@@ -489,3 +520,11 @@ D2: 14:09:07Z 1시간, fast 박스만(일반 박스·종료 라벨 없음), 왼�
 - 시험 토글 sameEndBig: 미체결 박스 중 파동 끝점(롱 H/숏 L)과 fast 여부가 같은 게 여럿이면 가장 큰 파동만 표시.
   - **minLegK 0.3 + sameEndBig → 1시간 메인 = fast 45543-44854 (D2 좌표 ✓).** B·A 14/20, B3 ✓, 초 TF·보조 점수 변화 없음. 5분·3분 작은 파동 박스는 그대로 있음.
   - 남은 차이: 1시간에서 이 fast가 회색(m2) — 숏 51410-50212가 아직 포지션이라서(숏 종료 문제, 5-11).
+
+## 세션 5-13 — minLegK 0.3 채택, sameEndBig 임시 채택, 숏 51410-50212 종료(125h, posCool 없음)
+- BEST에 minLegK 0.3(채택), sameEndBig True(임시 채택) 반영. BEST 14/20, 초 0.121. EXP 14/20.
+- 숏 종료 원인 시험(sim/cuong.py 토글):
+  - rangeExpire만: 1시간 12-10 18:00Z 종료 → 일반 박스 19:00Z 무장·20:00Z 체결 → D2 ✗.
+  - **rangeExpire + rangeExcl**(레인지 창 = 직전 500×15분 봉, 현재 봉 제외 = ta.lowest(low[1], n)): 1시간 **12-10 19:00Z 종료** → 일반 박스 무장 못 함 → 23:00Z killThru 제거. 1시간 메인 fast 45543-44854 m1(회색 아님) ✓. 5·15분은 그 전에 TP2(12-10 01:45Z). B/A 14/20·초·보조 불변. A19/A23 창 조건(124.7~125.6h)과도 모순 없음(현재 봉 제외로 이탈이 한 봉 늦어질 뿐).
+  - 단, 숏이 끝나면 레벨1 fast 46257(파동 46815.1→51104.4)이 12-11 07:00Z 체결 → 08:00Z "롱 종료: 평단(본절) 종료" 라벨 → D2(라벨 없음) ✗. sameEndBig=2(작은 박스 삭제)면 라벨은 없어지나 3분 D3 일반 3/3 박스까지 지워져 기각.
+  - 결론: 종료 원인 = "레인지 파동 끝점 이탈(현재 봉 제외 창)"이 유력 후보, 채택은 다음 할 일 1(46257 박스 문제) 해결 후. 두 토글은 기본 끔.
