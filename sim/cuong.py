@@ -522,6 +522,7 @@ class Sim:
                 old.done = True
         elif not oldFilled and not oldSame:
             n = self.f_make(d, lvl, H, L, fast, False)
+            self._newFast = fast
             if n is not None:
                 n.qual = isRange or self.f_qual(n)
                 if self.cfg["trimBox"] and not fast and n.qual:

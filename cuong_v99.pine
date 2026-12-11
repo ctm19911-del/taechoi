@@ -1,0 +1,1104 @@
+//@version=6
+indicator("쿠박스 재현 v1", "쿠박스v1", overlay=true, max_bars_back=3000, max_boxes_count=120, max_lines_count=400, max_labels_count=400)
+
+// ───────── 입력 ─────────
+autoLen  = input.bool(true, "큰 파동 길이 자동(15분봉 30봉과 같은 시간)", group="파동", tooltip="작은·중간 파동은 차트 봉 개수(5/12봉) 그대로, 큰 파동만 시간 기준. 쿠엉 방송 캡처 1:1 비교 결과")
+lenSi    = input.int(5,  "작은 파동 피벗 길이(참고)", minval=2, group="파동")
+lenMi    = input.int(12, "중간 파동 피벗 길이",       minval=3, group="파동")
+lenLi    = input.int(30, "큰 파동 피벗 길이",         minval=5, group="파동")
+useXL    = input.bool(false, "아주 큰 파동 박스(실험)", group="파동")
+lenXi    = input.int(60, "아주 큰 파동 피벗 길이",    minval=5, group="파동")
+useMerge = input.bool(false, "추세 이어지면 파동 합치기 (실험)", group="파동")
+useZigzag = input.bool(false, "Zigzag wave detection (experiment)")
+useCascade = input.bool(false, "Cascade pivot reuse (experiment)")
+useSplitHL = input.bool(false, "Split H/L levels (experiment)")
+// v90: 확정 박스 생성 시 겹침 검사는 pool만 (prov act 슬롯 제외). v88/v89 들여쓰기 오류 수정본
+ovlPoolOnly = input.bool(true, "확정 겹침 pool만 (experiment)")
+zzDevS = input.float(0.2, "Zigzag reversal small (%)", step=0.1) / 100
+zzDevM = input.float(0.5, "Zigzag reversal mid (%)", step=0.1) / 100
+zzDevL = input.float(1.0, "Zigzag reversal large (%)", step=0.1) / 100
+zzDevX = input.float(2.0, "Zigzag reversal xlarge (%)", step=0.1) / 100
+zzMinBars = input.int(3, "Zigzag min bars", minval=1)
+
+tfMin    = timeframe.in_seconds() / 60.0
+f_auto(int base, int minv) => autoLen ? math.max(minv, math.min(600, int(math.round(base * 15.0 / tfMin)))) : base
+lenS = lenSi
+lenM = lenMi
+lenL = math.max(lenM + 1, f_auto(lenLi, 5))
+lenX = f_auto(lenXi, 5)
+minLeg   = input.float(1.0, "최소 파동 크기(%)", step=0.1, group="파동") / 100
+slBuf    = input.float(0.5, "손절 버퍼 (파동 크기 대비 %)", step=0.1, group="리스크") / 100
+tpFront  = input.float(0.04, "TP2 앞단 여유(%) · 15분 이상", step=0.01, group="리스크") / 100
+tpFrontS = input.float(0.01, "TP2 앞단 여유(%) · 15분 미만", step=0.01, group="리스크") / 100
+tp1Ratio = input.float(0.53, "TP1 = 손절기준점→파동끝 비율", step=0.01, group="리스크")
+useDeep  = input.bool(false, "중간 눌림 있으면 0.886~1.0 깊은 박스(실험)", group="파동")
+cautionPct = input.float(0.26, "진입 신중 기준: 로스 폭 미만(%)", step=0.05, group="리스크")
+tp2Ratio = input.float(1.13, "TP2 = 손절기준점→파동끝 확장", step=0.01, group="리스크")
+tp1Pct   = input.int(30, "TP1 익절 비중(%)", group="리스크")
+srTol    = input.float(0.1, "매물대 겹침 허용(%)", step=0.05, group="겹침") / 100
+showSmall = input.bool(false, "작은 파동(참고) 박스 표시", group="표시")
+keepHist = input.int(0, "끝난 박스 남길 개수 (0 = 진행 중 박스만)", minval=0, maxval=50, group="표시")
+maxKeep  = input.int(10, "파동 크기별 동시에 유지할 확정 박스 수", minval=1, maxval=20, group="표시")
+extBars  = input.int(20, "박스 오른쪽 연장(봉)", group="표시")
+cLong  = input.color(color.new(#2e7d32, 65), "롱 박스", group="표시")
+cShort = input.color(color.new(#b71c1c, 65), "숏 박스", group="표시")
+cRef   = input.color(color.new(#9e9e9e, 82), "참고 박스", group="표시")
+tpMode = input.string("자동", "TP 기준", options=["자동", "손절기준점", "박스중간"], group="리스크")
+showFast = input.bool(true, "1.13~1.27 박스 미리 표시", group="표시")
+use11 = input.bool(false, "1:1 thin box (fast zone)", group="display")
+trimBox = input.bool(false, "trim box deep 10%", group="display")
+tp2Auto = input.bool(true, "TP2 auto adjust experiment", group="display")
+showTrend = input.bool(true, "추세 패널 (20이평 S/L, 추측)", group="display")
+showFire = input.bool(true, "불타기 타점 라벨 (계산식 추측)", group="display")
+showProv = input.bool(true, "진행 중 파동 박스 미리 표시 (확정 전이라 움직임)", group="파동")
+useRange = input.bool(true, "최근 N봉 최고·최저 범위 박스(큰 자리)", group="파동")
+rangeLen = input.int(500, "범위 박스 봉 수", minval=50, maxval=2000, group="파동")
+ovPct    = input.int(0, "겹치는 박스 합치기 기준(%)", minval=0, maxval=100, group="표시")
+maxShow = input.int(1, "방향별 최대 표시 개수 (먼저 오는 자리 순)", minval=1, maxval=20, group="표시")
+showRef  = input.bool(true, "포지션 중 다음 타점을 회색 참고로 표시", group="표시")
+needOvl = input.bool(true, "겹침 필수", group="표시")
+snapT = input.int(0, "검증 시점 (봉 시작 UNIX ms, 0=끔)", group="검증")
+// v91: 쿠엉식 가설 — 포지션은 한 번에 하나. 열린 포지션이 끝난 다음 봉부터 다른 박스 체결
+onePos = input.bool(false, "포지션 하나만 (쿠엉식 가설, 실험)", group="검증")
+// v92: 쿠엉식 가설 — 진입 가능 상태에서 봉 전체가 박스 바깥(롱은 위, 숏은 아래)에 있어야 무장, 그 다음부터 체결
+useArm = input.bool(false, "박스 밖에서 들어올 때만 체결 (쿠엉식 가설, 실험)", group="검증")
+// v93: 박스 추적 모드 — 지정한 파동(H, L, 방향, fast)의 박스가 언제 생기고 체결·종료되는지 plot으로 출력
+trH = input.float(0, "추적 H (0=끔)", group="검증")
+trL = input.float(0, "추적 L", group="검증")
+trDir = input.int(1, "추적 방향 (1 롱, -1 숏)", group="검증")
+trFast = input.bool(false, "추적 fast 박스", group="검증")
+// v95: 무장 기준 거리 — 봉 전체가 박스 시작선(z1)에서 파동 크기(R)×armK 만큼 더 바깥에 있어야 무장
+armK = input.float(0.0, "무장 기준: 박스 시작선 바깥 추가 거리 (파동 크기 배수)", step=0.01, group="검증")
+// v96: 파이썬 시뮬레이터 탐색 결과(표본 10개 중 8개 일치)로 추가. 기본값은 v95와 같은 동작
+fastTopK = input.float(1.13, "fast 박스 시작선 계수 (쿠엉 추정 1.1227)", step=0.0001, group="검증")
+killThru = input.int(0, "미체결 박스를 가격이 끝까지 통과하면 제거 (0 끔, 1 무장 전만, 2 전부)", minval=0, maxval=2, group="검증")
+revivePiv = input.int(0, "제거된 박스 되살리기: 박스 바깥 스윙 확정 피벗 길이 (0 끔)", minval=0, maxval=20, group="검증")
+// v97: 범위 박스 길이를 시간 기준으로 (15분봉 rangeLen봉과 같은 시간). 표본 40개 중 큰 숏 51410-50212 = 15분봉 500봉(125시간) 최고·최저. 2900봉을 넘는 TF(1분봉 등)에서는 범위 박스를 만들지 않음
+rangeAuto = input.bool(false, "범위 박스 길이 시간 기준 (15분봉 N봉과 같은 시간, 실험)", group="검증")
+// v98: 체결된 포지션 박스는 새 박스의 겹침 검사에서 제외 (표본 B10: 얇은 숏 47732-47677이 체결된 숏 47923-47727과 5포인트 겹쳐 막히던 문제)
+ovlNoFill = input.bool(false, "체결된 박스는 겹침 검사에서 제외 (실험)", group="검증")
+// v99: 기존 fast 박스는 새 일반 박스의 겹침 검사에서 제외 (방송 C: 일반 숏 46950-47108이 작은 파동 fast 숏 46840-46989에 막히던 문제)
+ovlFast = input.bool(false, "fast 박스는 일반 박스 생성을 막지 않음 (실험)", group="검증")
+
+ma52 = ta.sma(close, 52)
+
+type Setup
+    int    dir
+    int    lvl
+    float  H
+    float  L
+    float  z1
+    float  z2
+    float  mid
+    float  sl
+    float  tp1
+    float  tp2
+    float  rr
+    bool   caution = false
+    bool   fast    = false
+    int    stars   = 0
+    string trend   = ""
+    int    fills   = 0
+    float  avg     = na
+    bool   tp1Hit  = false
+    bool   done    = false
+    bool   broke   = false
+    bool   prov    = false
+    float  sl0     = na
+    bool   ref     = false
+    box    bx
+    line   lSL
+    line   lT1
+    line   lT2
+    label  bSL
+    label  bT1
+    label  bT2
+    label bire
+    int fillBar = na
+    int drawId = 0
+    bool qual  = true
+    bool armed = false
+    int endBar = na
+
+f_fmt(float x) => str.tostring(math.round(x))
+f_side(int d) => d == 1 ? "롱" : "숏"
+
+f_text(Setup s) =>
+    string t = s.fills > 0 ? f_side(s.dir) + " 진입 (체결 " + str.tostring(s.fills) + "/3)" : f_side(s.dir) + " 진입 타점"
+    if s.lvl == 0 or s.ref
+        t += " (참고 · " + s.trend + ")"
+    if s.fast and s.broke
+        t += " · 가벼운 타점(급하게 온 자리)"
+    else if s.stars == 0
+        t += " · 가벼운 타점"
+    if s.prov
+        t += " · 파동 진행 중"
+    t += " · 로스 폭 " + str.tostring(math.abs(s.mid - s.sl0) / s.mid * 100, "#.##") + "%"
+    bool cau = s.caution or s.ref or math.abs(s.mid - s.sl0) / s.mid * 100 < cautionPct
+    if cau
+        t += " · 진입 신중"
+    if s.fills == 0
+        t += " · 예상 손익비 " + str.tostring(s.rr, "#.#")
+    if s.qual and s.stars > 0
+        t += " · " + str.repeat("★", s.stars) + " 큰 자리 겹침"
+    t + "   " + f_fmt(math.max(s.z1, s.z2)) + " - " + f_fmt(math.min(s.z1, s.z2))
+var float[] swP = array.new_float()
+var int[] swB = array.new_int()
+var int[] swD = array.new_int()
+var int[] swC = array.new_int()
+f_leg(int len) =>
+    var float lastH  = na
+    var int   lastHb = na
+    var float lastL  = na
+    var int   lastLb = na
+    var float runMax = na
+    var float runMin = na
+    var float aMin = na
+    var float aMax = na
+    var int zzDir = 0
+    var float zzH = na
+    var int zzHb = na
+    var float zzL = na
+    var int zzLb = na
+
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
+    hh = ta.highest(high, len)
+    ll = ta.lowest(low, len)
+    int newLeg = 0
+    float zzDev = len == lenS ? zzDevS : len == lenM ? zzDevM : len == lenL ? zzDevL : zzDevX
+    if useZigzag and not (useCascade and len != lenS)
+        if zzDir == 0
+            if na(zzH)
+                zzH := high
+                zzHb := bar_index
+                zzL := low
+                zzLb := bar_index
+                runMax := high
+                runMin := low
+            else
+                if high > zzH
+                    zzH := high
+                    zzHb := bar_index
+                    runMax := high
+            if low < zzL
+                zzL := low
+                zzLb := bar_index
+                runMin := low
+                if high >= zzL * (1 + zzDev) and bar_index - zzLb >= zzMinBars
+                    zzDir := 1
+                    lastL := zzL
+                    lastLb := zzLb
+                    aMin := na
+                else if low <= zzH * (1 - zzDev) and bar_index - zzHb >= zzMinBars
+                    zzDir := -1
+                    lastH := zzH
+                    lastHb := zzHb
+                    aMax := na
+        else if zzDir == 1
+            if high > zzH
+                zzH := high
+                zzHb := bar_index
+                runMax := high
+                aMin := na
+            else
+                aMin := na(aMin) ? low : math.min(aMin, low)
+            if low <= zzH * (1 - zzDev) and bar_index - zzHb >= zzMinBars
+                lastH := zzH
+                lastHb := zzHb
+                newLeg := 1
+                zzDir := -1
+                zzL := low
+                zzLb := bar_index
+                runMin := low
+                aMax := na
+        else
+            if low < zzL
+                zzL := low
+                zzLb := bar_index
+                runMin := low
+                aMax := na
+            else
+                aMax := na(aMax) ? high : math.max(aMax, high)
+            if high >= zzL * (1 + zzDev) and bar_index - zzLb >= zzMinBars
+                lastL := zzL
+                lastLb := zzLb
+                newLeg := -1
+                zzDir := 1
+                zzH := high
+                zzHb := bar_index
+                runMax := high
+                aMin := na
+
+    // v94: 캐스케이드 수정 — 레벨 k = 기본 스윙(고저 교대) 중 같은 방향 이웃 k개(양쪽)보다 극단인 점. 레벨별 처리 표시는 비트로 분리
+    if useCascade and len != lenS
+        int ck = len == lenM ? 1 : len == lenL ? 2 : 3
+        int bit = ck == 1 ? 1 : ck == 2 ? 2 : 4
+        int w = 2 * ck
+        int n = array.size(swP)
+        if n > w
+            int i0 = math.max(0, n - 4 - w)
+            int i1 = n - 1 - w
+            for ci = i0 to i1
+                if int(array.get(swC, ci) / bit) % 2 == 0
+                    int cd = array.get(swD, ci)
+                    float cp = array.get(swP, ci)
+                    int cb = array.get(swB, ci)
+                    bool isTop = true
+                    int j0 = math.max(0, ci - w)
+                    int j1 = math.min(n - 1, ci + w)
+                    for cj = j0 to j1
+                        if cj != ci and array.get(swD, cj) == cd
+                            if cd == 1 and array.get(swP, cj) > cp
+                                isTop := false
+                            if cd == -1 and array.get(swP, cj) < cp
+                                isTop := false
+                    if isTop
+                        array.set(swC, ci, array.get(swC, ci) + bit)
+                        if cd == 1
+                            lastH := cp
+                            lastHb := cb
+                            if not na(lastL) and lastLb < lastHb
+                                newLeg := 1
+                        else
+                            lastL := cp
+                            lastLb := cb
+                            if not na(lastH) and lastHb < lastLb
+                                newLeg := -1
+        if n > 0
+            int ld = array.get(swD, n - 1)
+            float lp = array.get(swP, n - 1)
+            if ld == 1
+                runMax := math.max(na(runMax) ? lp : runMax, high)
+                aMax := lp
+            else
+                runMin := math.min(na(runMin) ? lp : runMin, low)
+                aMin := lp
+
+    if not na(ph) and not useZigzag and not (useCascade and len != lenS)
+        lastH  := ph
+        lastHb := bar_index - len
+        runMin := ll
+        float mn = na
+        float mxA = na
+        for k = len - 1 to 0
+            if na(mn) or low[k] <= mn
+                mn := low[k]
+                mxA := na
+            else
+                mxA := na(mxA) ? high[k] : math.max(mxA, high[k])
+        aMax := mxA
+        if not na(lastL) and lastLb < lastHb
+            newLeg := 1
+    else if not na(runMin) and not useZigzag and not (useCascade and len != lenS)
+        if low <= runMin
+            runMin := low
+            aMax := na
+        else
+            aMax := na(aMax) ? high : math.max(aMax, high)
+    if not na(pl) and not useZigzag and not (useCascade and len != lenS)
+        lastL  := pl
+        lastLb := bar_index - len
+        runMax := hh
+        float mx = na
+        float mnA = na
+        for k = len - 1 to 0
+            if na(mx) or high[k] >= mx
+                mx := high[k]
+                mnA := na
+            else
+                mnA := na(mnA) ? low[k] : math.min(mnA, low[k])
+        aMin := mnA
+        if not na(lastH) and lastHb < lastLb
+            newLeg := -1
+    else if not na(runMax) and not useZigzag and not (useCascade and len != lenS)
+        if high >= runMax
+            runMax := high
+            aMin := na
+        else
+            aMin := na(aMin) ? low : math.min(aMin, low)
+    // v94: 기본 스윙 목록 — 모든 피벗을 넣되 고저 교대 유지(같은 방향 연속이면 더 극단값으로 교체)
+    if useCascade and len == lenS
+        for pass = 0 to 1
+            bool isH = pass == 0
+            bool got = isH ? not na(ph) : not na(pl)
+            if got
+                int nd = isH ? 1 : -1
+                float np = isH ? ph : pl
+                int nb = bar_index - len
+                int sz = array.size(swP)
+                if sz > 0 and array.get(swD, sz - 1) == nd
+                    float pp = array.get(swP, sz - 1)
+                    if (nd == 1 and np > pp) or (nd == -1 and np < pp)
+                        array.set(swP, sz - 1, np)
+                        array.set(swB, sz - 1, nb)
+                        array.set(swC, sz - 1, 0)
+                else
+                    array.push(swP, np)
+                    array.push(swB, nb)
+                    array.push(swD, nd)
+                    array.push(swC, 0)
+        if array.size(swP) > 500
+            array.shift(swP)
+            array.shift(swB)
+            array.shift(swD)
+            array.shift(swC)
+    var float pUpL = na
+    var float pUpH = na
+    var float pDnH = na
+    var float pDnL = na
+    float legH = lastH
+    float legL = lastL
+    if newLeg == 1
+        if useMerge and not na(pUpH) and lastH > pUpH and lastL > pUpL
+            legL := pUpL
+        pUpL := legL
+        pUpH := lastH
+    if newLeg == -1
+        if useMerge and not na(pDnH) and lastL < pDnL and lastH < pDnH
+            legH := pDnH
+        pDnH := legH
+        pDnL := lastL
+    [newLeg, lastH, lastL, lastHb, lastLb, runMax, runMin, aMin, aMax, legH, legL, pUpL, pUpH, pDnH, pDnL]
+
+f_deep(int dir, float H, float L, int Hb, int Lb) =>
+    R = H - L
+    bool deep = false
+    if R > 0 and not na(Hb) and not na(Lb)
+        if dir == 1
+            lv = H - 0.786 * R
+            float runMax = na
+            for k = bar_index - Lb - 1 to bar_index - Hb + 1
+                runMax := na(runMax) ? high[k] : math.max(runMax, high[k])
+                if runMax > lv and low[k] < lv
+                    deep := true
+        else
+            lv = L + 0.786 * R
+            float runMin = na
+            for k = bar_index - Hb - 1 to bar_index - Lb + 1
+                runMin := na(runMin) ? low[k] : math.min(runMin, low[k])
+                if runMin < lv and high[k] > lv
+                    deep := true
+    deep
+
+f_make(int dir, int lvl, float H, float L, bool fast, bool isDeep) =>
+    Setup s = na
+    R = H - L
+    if R > 0 and R / L >= minLeg
+        float z1 = na
+        float z2 = na
+        float sl = na
+        float anchor = na
+        bool caution = false
+        if dir == 1
+            lv786 = H - 0.786 * R
+            if fast
+                z1 := H - (use11 ? 0.99 : fastTopK) * R
+                z2 := H - (use11 ? 1.01 : 1.27) * R
+                sl := z2 - slBuf * R
+                anchor := z2
+            else if isDeep
+                z1 := H - 0.886 * R
+                z2 := L
+                sl := L - slBuf * R
+                anchor := L
+            else
+                z1 := lv786
+                z2 := H - 0.886 * R
+                sl := L - slBuf * R
+                anchor := L
+        else
+            lv786 = L + 0.786 * R
+            if fast
+                z1 := L + (use11 ? 0.99 : fastTopK) * R
+                z2 := L + (use11 ? 1.01 : 1.27) * R
+                sl := z2 + slBuf * R
+                anchor := z2
+            else if isDeep
+                z1 := L + 0.886 * R
+                z2 := H
+                sl := H + slBuf * R
+                anchor := H
+            else
+                z1 := lv786
+                z2 := L + 0.886 * R
+                sl := H + slBuf * R
+                anchor := H
+        mid    = (z1 + z2) / 2
+        legEnd = dir == 1 ? H : L
+        useMid = tpMode == "박스중간" or (tpMode == "자동" and tfMin < 15)
+        base0 = useMid ? mid : anchor
+        tp1 = base0 + tp1Ratio * (legEnd - base0)
+        tp2 = (base0 + tp2Ratio * (legEnd - base0)) * (1 - dir * (useMid ? tpFrontS : tpFront))
+        rr  = math.abs(tp1 - mid) / math.max(math.abs(mid - sl), syminfo.mintick)
+        trend = (dir == 1 and close > ma52) or (dir == -1 and close < ma52) ? "순추세" : "역추세"
+        s := Setup.new(dir=dir, lvl=lvl, H=H, L=L, z1=z1, z2=z2, mid=mid, sl=sl, tp1=tp1, tp2=tp2, rr=rr, caution=caution, fast=fast, trend=trend, sl0=sl)
+
+var array<Setup> drawn = array.new<Setup>()
+var array<int> drawSeq = array.new<int>(1, 0)
+f_draw(Setup s) =>
+    col = s.lvl == 0 ? cRef : s.dir == 1 ? cLong : cShort
+    top = math.max(s.z1, s.z2)
+    bot = math.min(s.z1, s.z2)
+    x2  = bar_index + extBars
+    s.bx  := box.new(bar_index, top, x2, bot, border_color=color.new(col, 20), bgcolor=col, text=f_text(s), text_color=s.lvl == 0 ? color.silver : color.white, text_size=size.small, text_halign=text.align_right)
+    s.lSL := line.new(bar_index, s.sl, x2, s.sl, color=color.white, width=2)
+    s.lT1 := line.new(bar_index, s.tp1, x2, s.tp1, color=color.gray, style=line.style_dotted)
+    s.lT2 := line.new(bar_index, s.tp2, x2, s.tp2, color=color.gray, style=line.style_dotted)
+    s.bSL := label.new(x2, s.sl, f_side(s.dir) + " SL " + f_fmt(s.sl), style=label.style_label_left, color=#d32f2f, textcolor=color.white, size=size.small)
+    s.bT1 := label.new(x2, s.tp1, f_side(s.dir) + " TP1 " + f_fmt(s.tp1) + " · 권장 익절 " + str.tostring(tp1Pct) + "% · 도달 시 SL은 평단으로 이동", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.gray, size=size.small)
+    s.bT2 := label.new(x2, s.tp2, f_side(s.dir) + " 예상 TP2 " + f_fmt(s.tp2), style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.gray, size=size.small)
+    // 불타기 계산식 추측: 부분 체결 후 얕은 끝에서 박스 폭의 1/3만큼 반대 방향 (숏 50212-395=49817 근사)
+    float fireP = s.z1 + s.dir * math.abs(s.z1 - s.z2) / 3
+    s.bire := showFire and s.fills > 0 and s.fills < 3 ? label.new(x2, fireP, "불타기 타점 " + f_fmt(fireP), xloc=xloc.bar_index, style=s.dir == 1 ? label.style_label_up : label.style_label_down, color=color.new(color.orange, 0), textcolor=color.white, size=size.small) : na
+
+    drawn.push(s)
+    drawSeq.set(0, drawSeq.get(0) + 1)
+    s.drawId := drawSeq.get(0)
+f_erase(Setup s) =>
+    box.delete(s.bx)
+    line.delete(s.lSL)
+    line.delete(s.lT1)
+    line.delete(s.lT2)
+    label.delete(s.bSL)
+    label.delete(s.bT1)
+    label.delete(s.bT2)
+    label.delete(s.bire)
+    for i = drawn.size() - 1 to 0
+        if drawn.get(i).drawId == s.drawId
+            drawn.remove(i)
+
+var array<Setup> act = array.new<Setup>(24)
+var array<float> pivots = array.new<float>()
+var array<box> hist = array.new<box>()
+var array<Setup> pool = array.new<Setup>()
+// v96: killThru로 제거된 박스 (revivePiv 되살리기 후보)
+var array<Setup> killed = array.new<Setup>()
+
+[nS, hS, lS, hbS, lbS, rxS, rnS, amS, axS, ghS, glS, pulS, puhS, pdhS, pdlS] = f_leg(lenS)
+[nM, hM, lM, hbM, lbM, rxM, rnM, amM, axM, ghM, glM, pulM, puhM, pdhM, pdlM] = f_leg(lenM)
+[nL, hL, lL, hbL, lbL, rxL, rnL, amL, axL, ghL, glL, pulL, puhL, pdhL, pdlL] = f_leg(lenL)
+[nX, hX, lX, hbX, lbX, rxX, rnX, amX, axX, ghX, glX, pulX, puhX, pdhX, pdlX] = f_leg(lenX)
+
+f_stars(Setup s) =>
+    int n = 0
+    top = math.max(s.z1, s.z2)
+    bot = math.min(s.z1, s.z2)
+    for i = 0 to 23
+        o = act.get(i)
+        if not na(o) and not (o.lvl == s.lvl and o.fast == s.fast)
+            if not o.done and o.dir == s.dir and math.min(o.z1, o.z2) <= top and math.max(o.z1, o.z2) >= bot
+                n += 1
+    if pool.size() > 0
+        for o in pool
+            if not (o.lvl == s.lvl and o.fast == s.fast) and not o.done and o.dir == s.dir and math.min(o.z1, o.z2) <= top and math.max(o.z1, o.z2) >= bot
+                n += 1
+    bool sr = false
+    if pivots.size() > 0
+        for p in pivots
+            if p <= top * (1 + srTol) and p >= bot * (1 - srTol) and p != s.H and p != s.L
+                sr := true
+    n + (sr ? 1 : 0)
+
+f_ovl(Setup o, int dir, float top, float bot, bool newFast = false) =>
+    bool r = false
+    if  not na(o) and not o.done and o.dir == dir and not (ovlNoFill and o.fills > 0) and not (ovlFast and o.fast and not newFast)
+        ot = math.max(o.z1, o.z2)
+        ob = math.min(o.z1, o.z2)
+        ov = math.min(top, ot) - math.max(bot, ob)
+        r := ov >= -0.1 * math.min(top - bot, ot - ob) and (ov <= 0 or ov >= ovPct / 100.0 * math.min(top - bot, ot - ob))
+    r
+
+f_dupOf(int dir, float top, float bot, int exSlot, bool newFast = false) =>
+    bool hit = false
+    for i = 0 to 23
+        if i != exSlot and f_ovl(act.get(i), dir, top, bot, newFast)
+            hit := true
+    if pool.size() > 0
+        for o in pool
+            if f_ovl(o, dir, top, bot, newFast)
+                hit := true
+    hit
+f_dupPool(int dir, float top, float bot, bool newFast = false) =>
+    bool hit = false
+    if pool.size() > 0
+        for o in pool
+            if f_ovl(o, dir, top, bot, newFast)
+                hit := true
+    hit
+
+f_alert(Setup s, string what) =>
+    alert("CUONG " + f_side(s.dir) + " " + what + " · " + syminfo.ticker + " " + timeframe.period + " · " + f_fmt(math.max(s.z1, s.z2)) + " ~ " + f_fmt(math.min(s.z1, s.z2)) + " · SL " + f_fmt(s.sl0) + " · 로스 폭 " + str.tostring(math.abs(s.mid - s.sl0) / s.mid * 100, "#.##") + "%", alert.freq_once_per_bar)
+
+f_qual(Setup s) =>
+    float pul = s.lvl == 0 ? pulS : s.lvl == 1 ? pulM : s.lvl == 2 ? pulL : pulX
+    float puh = s.lvl == 0 ? puhS : s.lvl == 1 ? puhM : s.lvl == 2 ? puhL : puhX
+    float pdh = s.lvl == 0 ? pdhS : s.lvl == 1 ? pdhM : s.lvl == 2 ? pdhL : pdhX
+    float pdl = s.lvl == 0 ? pdlS : s.lvl == 1 ? pdlM : s.lvl == 2 ? pdlL : pdlX
+    float top = math.max(s.z1, s.z2)
+    float bot = math.min(s.z1, s.z2)
+    s.dir == 1 ? (not na(puh) and not na(pul) and puh > pul and puh - (puh - pul) >= bot and puh - 1.272 * (puh - pul) <= top) : (not na(pdh) and not na(pdl) and pdh > pdl and pdl + (pdh - pdl) <= top and pdl + 1.272 * (pdh - pdl) >= bot)
+
+// v93: 추적 출력 [0 처음 본 시각, 1 마지막 살아 있던 시각, 2 첫 체결 시각, 3 체결 수, 4 TP1 체결, 5 인스턴스 수, 6 종류, 7 drawId, 8 종료됨, 9 최신 인스턴스 생성 시각, 10 생성 거부(겹침) 시각, 11 생성 거부(중복) 시각]
+var array<float> tr = array.new_float(12, na)
+f_isTr(int dir, float H, float L, bool fast) =>
+    trH > 0 and dir == trDir and math.abs(H - trH) < 0.5 and math.abs(L - trL) < 0.5 and fast == trFast and (snapT == 0 or time <= snapT)
+
+f_spawn(int lvl, int dir, float H, float L, bool fast, bool ext) =>
+    if lvl > 0 or showSmall
+        Setup n = f_make(dir, lvl, H, L, fast, ext)
+        if not na(n)
+            n.qual := f_qual(n)
+            if trimBox and not fast and n.qual
+                n.z1 := n.z2 + dir * 0.1 * math.abs(n.z1 - n.z2)
+        slot = fast ? lvl + 4 : lvl
+        p = act.get(slot + 8)
+        q = act.get(slot + 16)
+        bool dupP = not na(p) and p.dir == dir and p.H == H and p.L == L
+        bool dupQ = not na(q) and q.dir == dir and q.H == H and q.L == L
+        bool dup = dupP or dupQ
+        Setup empty = na
+        if dupP and not p.done
+            p.prov := false
+            pool.push(p)
+            act.set(slot + 8, empty)
+        if dupQ and not q.done
+            q.prov := false
+            pool.push(q)
+            act.set(slot + 16, empty)
+        bool inPool = false
+        if pool.size() > 0
+            for o in pool
+                if o.dir == dir and o.H == H and o.L == L and o.fast == fast
+                    inPool := true
+        bool ovl = false
+        if not na(n)
+            ovl := ovlPoolOnly ? f_dupPool(dir, math.max(n.z1, n.z2), math.min(n.z1, n.z2), fast) : f_dupOf(dir, math.max(n.z1, n.z2), math.min(n.z1, n.z2), -1, fast)
+        if not na(n) and f_isTr(dir, H, L, fast)
+            if ovl and not dup and not inPool
+                tr.set(10, time)
+            if inPool and not dup
+                tr.set(11, time)
+        if not na(n) and not dup and not inPool and not ovl
+            int cnt = 0
+            if pool.size() > 0
+                for o in pool
+                    if not o.done and o.lvl == lvl and o.fast == fast
+                        cnt += 1
+            if cnt >= maxKeep and pool.size() > 0
+                bool cut = false
+                for o in pool
+                    if not cut and not o.done and o.lvl == lvl and o.fast == fast and o.fills == 0
+                        f_erase(o)
+                        o.done := true
+                        cut := true
+            n.stars := math.min(f_stars(n), 3)
+            f_draw(n)
+            pool.push(n)
+            f_alert(n, "타점 박스")
+    int _s = 0
+    _s
+
+f_onLeg(int lvl, int nl, float H, float L, int Hb, int Lb, float rawH, float rawL) =>
+    if nl != 0
+        bool merged = nl == 1 ? L != rawL : H != rawH
+        if merged and pool.size() > 0
+            for o in pool
+                if not o.done and o.fills == 0 and o.lvl == lvl and o.dir == nl and (nl == 1 ? o.L == L : o.H == H)
+                    f_erase(o)
+                    o.done := true
+        pivots.push(nl == 1 ? H : L)
+        if pivots.size() > 40
+            pivots.shift()
+        f_spawn(lvl, nl, H, L, false, useDeep ? f_deep(nl, H, L, Hb, Lb) : false)
+        if showFast
+            f_spawn(lvl, nl, H, L, true, false)
+
+f_onLeg(0, nS, ghS, glS, hbS, lbS, hS, lS)
+f_onLeg(1, nM, ghM, glM, hbM, lbM, hM, lM)
+if useSplitHL
+    if nL == -1
+        f_onLeg(2, -1, ghM, glL, hbM, lbL, hM, lL)
+    if nL == 1
+        f_onLeg(2, 1, ghL, glM, hbL, lbM, hL, lM)
+else
+    f_onLeg(2, nL, ghL, glL, hbL, lbL, hL, lL)
+if useXL
+    f_onLeg(3, nX, ghX, glX, hbX, lbX, hX, lX)
+
+// v96: 제거된 박스 되살리기 — 박스 바깥(롱은 상단 위, 숏은 하단 아래) 스윙이 revivePiv 피벗으로 확정되면 같은 파동 박스를 새로 만든다(체결·무장 초기화). 그 사이 파동 끝(L/H)이 깨지면 후보에서 뺀다
+rvLen = math.max(revivePiv, 1)
+rvPh = ta.pivothigh(high, rvLen, rvLen)
+rvPl = ta.pivotlow(low, rvLen, rvLen)
+if revivePiv > 0 and killed.size() > 0
+    int rvB = bar_index - rvLen
+    for j = killed.size() - 1 to 0
+        Setup b = killed.get(j)
+        bool gone = b.dir == 1 ? low < b.L : high > b.H
+        bool hit = b.dir == 1 ? (not na(rvPh) and rvPh > math.max(b.z1, b.z2) and rvB > b.endBar) : (not na(rvPl) and rvPl < math.min(b.z1, b.z2) and rvB > b.endBar)
+        if gone
+            killed.remove(j)
+        else if hit
+            killed.remove(j)
+            bool live = false
+            if pool.size() > 0
+                for o in pool
+                    if not o.done and o.dir == b.dir and o.H == b.H and o.L == b.L and o.fast == b.fast
+                        live := true
+            if not live
+                Setup n = f_make(b.dir, b.lvl, b.H, b.L, b.fast, false)
+                if not na(n)
+                    n.qual := f_qual(n)
+                    n.stars := math.min(f_stars(n), 3)
+                    f_draw(n)
+                    pool.push(n)
+                    f_alert(n, "타점 박스(되살림)")
+    while killed.size() > 50
+        killed.shift()
+
+f_provSpawn(int lvl, int d, float H, float L, bool fast, int base, bool isRange = false) =>
+    cslot = fast ? lvl + 4 : lvl
+    slot  = cslot + base
+    old   = act.get(slot)
+    bool sameConf = false
+    if pool.size() > 0
+        for o in pool
+            if o.dir == d and o.H == H and o.L == L and o.fast == fast
+                sameConf := true
+    bool oldLive  = not na(old) and not old.done
+    bool oldSame  = not na(old) and old.dir == d and old.H == H and old.L == L
+    bool oldFilled = oldLive and old.fills > 0
+    if sameConf
+        if oldLive and not oldFilled
+            f_erase(old)
+            old.done := true
+    else if not oldFilled and not oldSame
+        Setup n = f_make(d, lvl, H, L, fast, false)
+        if not na(n)
+            n.qual := isRange or f_qual(n)
+            if trimBox and not fast and n.qual
+                n.z1 := n.z2 + d* 0.1 * math.abs(n.z1 - n.z2)
+        if not na(n) and f_dupOf(d, math.max(n.z1, n.z2), math.min(n.z1, n.z2), slot, fast)
+            if oldLive
+                f_erase(old)
+                old.done := true
+            Setup e = na
+            act.set(slot, e)
+        else if not na(n)
+            bool isNew = not oldLive or old.dir != d or (d == 1 ? old.L != L : old.H != H)
+            if oldLive
+                f_erase(old)
+                old.done := true
+            n.prov := true
+            n.stars := math.min(f_stars(n), 3)
+            f_draw(n)
+            act.set(slot, n)
+            if isNew
+                f_alert(n, "타점 박스(파동 진행 중)")
+    int _done = 0
+    _done
+
+f_prov(int lvl, float lastH, float lastL, int lastHb, int lastLb, float rMax, float rMin, float aMin, float aMax, float pUpL, float pUpH, float pDnH, float pDnL) =>
+    if showProv and (lvl > 0 or showSmall) and not na(lastHb) and not na(lastLb)
+        int d = lastLb > lastHb ? 1 : -1
+        float H = d == 1 ? rMax : lastH
+        float L = d == 1 ? lastL : rMin
+        if useMerge and d == 1 and not na(pUpH) and H > pUpH and L > pUpL
+            L := pUpL
+        if useMerge and d == -1 and not na(pDnH) and L < pDnL and H < pDnH
+            H := pDnH
+        if useSplitHL and lvl == 2
+            if d == 1
+                H := rxM
+            else
+                L := rnM
+        if not na(H) and not na(L)
+            f_provSpawn(lvl, d, H, L, false, 8)
+            if showFast
+                f_provSpawn(lvl, d, H, L, true, 8)
+        float H2 = d == 1 ? rMax : aMax
+        float L2 = d == 1 ? aMin : rMin
+        if useSplitHL and lvl == 2
+            if d == 1
+                L2 := amM
+            else
+                H2 := axM
+        if not na(H2) and not na(L2) and (H2 - L2) / L2 >= minLeg
+            f_provSpawn(lvl, -d, H2, L2, false, 16)
+            if showFast
+                f_provSpawn(lvl, -d, H2, L2, true, 16)
+
+// v97: rangeAuto면 범위 박스 길이 = rangeLen×15/차트분. 2900봉을 넘으면(max_bars_back 3000) 범위 박스를 만들지 않음
+rgN = rangeAuto ? math.max(50, int(math.round(rangeLen * 15.0 / tfMin))) : rangeLen
+rgOk = rgN <= 2900
+rgLen = math.min(rgN, 2900)
+rgH = ta.highest(high, rgLen)
+rgL = ta.lowest(low, rgLen)
+rgHb = ta.highestbars(high, rgLen)
+rgLb = ta.lowestbars(low, rgLen)
+f_range() =>
+    if useRange and rgOk and not na(rgH) and not na(rgL) and bar_index >= rgLen
+        int d = rgLb > rgHb ? -1 : 1
+        f_provSpawn(3, d, rgH, rgL, false, 8, true)
+        for k in array.from(11, 15)
+            o = act.get(k)
+            if not na(o)
+                o.prov := false
+    int _rg = 0
+    _rg
+
+f_range()
+f_prov(0, hS, lS, hbS, lbS, rxS, rnS, amS, axS, pulS, puhS, pdhS, pdlS)
+f_prov(1, hM, lM, hbM, lbM, rxM, rnM, amM, axM, pulM, puhM, pdhM, pdlM)
+f_prov(2, hL, lL, hbL, lbL, rxL, rnL, amL, axL, pulL, puhL, pdhL, pdlL)
+if useXL
+    f_prov(3, hX, lX, hbX, lbX, rxX, rnX, amX, axX, pulX, puhX, pdhX, pdlX)
+
+// v91: 포지션 하나만 상태 [열린 포지션 drawId (0=없음), 마지막 종료 봉]
+var array<int> posSt = array.from(0, -1)
+
+f_step(Setup s) =>
+    if not na(s) and not s.done
+        if s.fast and not s.broke and (s.dir == -1 ? high > s.H : low < s.L)
+            s.broke := true
+        x2 = bar_index + extBars
+        e1 = s.z1
+        e2 = s.mid
+        e3 = s.z2
+        if tp2Auto and not s.prov
+            float curH = s.lvl == 0 ? ghS : s.lvl == 1 ? ghM : s.lvl == 2 ? ghL : ghX
+            float curL = s.lvl == 0 ? glS : s.lvl == 1 ? glM : s.lvl == 2 ? glL : glX
+            if not na(curH) and not na(curL)
+                float legEnd2 = s.dir == 1 ? curH : curL
+                float anchor2 = s.fast ? s.z2 : s.dir == 1 ? curL : curH
+                bool useMid2 = tpMode == "박스중간" or (tpMode == "자동" and tfMin < 15)
+                float base02 = useMid2 ? s.mid : anchor2
+                float ntp1 = base02 + tp1Ratio * (legEnd2 - base02)
+                float ntp2 = (base02 + tp2Ratio * (legEnd2 - base02)) * (1 - s.dir * (useMid2 ? tpFrontS : tpFront))
+                if not s.tp1Hit and ntp1 != s.tp1 and (s.dir == 1 ? ntp1 > s.z1 : ntp1 < s.z1)
+                    s.tp1 := ntp1
+                    if not na(s.lT1)
+                        line.set_y1(s.lT1, ntp1)
+                        line.set_y2(s.lT1, ntp1)
+                    if not na(s.bT1)
+                        label.set_y(s.bT1, ntp1)
+                        label.set_text(s.bT1, f_side(s.dir) + " TP1 " + f_fmt(ntp1))
+                if ntp2 != s.tp2 and (s.dir == 1 ? ntp2 > s.z1 : ntp2 < s.z1)
+                    s.tp2 := ntp2
+                    if not na(s.lT2)
+                        line.set_y1(s.lT2, ntp2)
+                        line.set_y2(s.lT2, ntp2)
+                    if not na(s.bT2)
+                        label.set_y(s.bT2, ntp2)
+                        label.set_text(s.bT2, f_side(s.dir) + " TP2 " + f_fmt(ntp2))
+        before = s.fills
+        bool allowed = not onePos or s.fills > 0 or (posSt.get(0) == 0 and bar_index > posSt.get(1))
+        bool canFill = allowed and (not useArm or s.armed or s.fills > 0)
+        if canFill
+            if s.dir == 1
+                if s.fills < 1 and low <= e1
+                    s.fills := 1
+                if s.fills < 2 and low <= e2
+                    s.fills := 2
+                if s.fills < 3 and low <= e3
+                    s.fills := 3
+            else
+                if s.fills < 1 and high >= e1
+                    s.fills := 1
+                if s.fills < 2 and high >= e2
+                    s.fills := 2
+                if s.fills < 3 and high >= e3
+                    s.fills := 3
+        float armLv = e1 + s.dir * armK * (s.H - s.L)
+        if allowed and not s.armed and (s.dir == 1 ? low > armLv : high < armLv)
+            s.armed := true
+        if s.fills != before
+            s.avg := s.fills == 1 ? e1 : s.fills == 2 ? (e1 + e2) / 2 : (e1 + e2 + e3) / 3
+            f_alert(s, "진입 체결 " + str.tostring(s.fills) + "/3")
+            if onePos and before == 0
+                posSt.set(0, s.drawId)
+        string endTxt = ""
+        if s.fills > 0
+            stopHit = s.dir == 1 ? low <= s.sl : high >= s.sl
+            tp2Hit  = s.dir == 1 ? high >= s.tp2 : low <= s.tp2
+            tp1Hit  = s.dir == 1 ? high >= s.tp1 : low <= s.tp1
+            if stopHit
+                endTxt := s.tp1Hit ? f_side(s.dir) + " 종료: 평단(본절) 종료" : f_side(s.dir) + " 종료: 손절"
+            else if tp2Hit
+                endTxt := f_side(s.dir) + " 종료: TP2 익절 완료"
+            else if tp1Hit and not s.tp1Hit
+                s.tp1Hit := true
+                s.sl := s.avg
+                line.set_color(s.lT1, color.white)
+                line.set_style(s.lT1, line.style_solid)
+                f_alert(s, "TP1 체결 · SL 평단 이동")
+        else
+            runAway = s.dir == 1 ? high > s.H : low < s.L
+            if runAway
+                endTxt := "미체결 · 파동 갱신"
+            else if killThru > 0 and (killThru == 2 or not s.armed) and (s.dir == 1 ? low <= e3 : high >= e3)
+                endTxt := "미체결 · 박스 통과"
+        if s.fills > 0
+            line.set_style(s.lT2, line.style_dashed)
+            label.set_text(s.bT2, f_side(s.dir) + " TP2 " + f_fmt(s.tp2))
+        label.set_text(s.bSL, f_side(s.dir) + " SL " + f_fmt(s.sl0))
+        box.set_text(s.bx, f_text(s))
+        if endTxt != ""
+            s.done := true
+            s.endBar := bar_index
+            if endTxt == "미체결 · 박스 통과" and revivePiv > 0
+                killed.push(s)
+            if onePos and posSt.get(0) == s.drawId
+                posSt.set(0, 0)
+                posSt.set(1, bar_index)
+            f_alert(s, endTxt)
+            line.delete(s.lSL)
+            line.delete(s.lT1)
+            line.delete(s.lT2)
+            label.delete(s.bSL)
+            label.delete(s.bT1)
+            label.delete(s.bT2)
+            label.delete(s.bire)
+            for i = drawn.size() - 1 to 0
+                if drawn.get(i).drawId == s.drawId
+                    drawn.remove(i)
+            if keepHist == 0
+                box.delete(s.bx)
+            else
+                box.set_text(s.bx, endTxt)
+                box.set_text_size(s.bx, size.tiny)
+                box.set_text_color(s.bx, color.gray)
+                box.set_bgcolor(s.bx, color.new(color.gray, 88))
+                box.set_border_color(s.bx, color.new(color.gray, 60))
+                hist.push(s.bx)
+                if hist.size() > keepHist
+                    box.delete(hist.shift())
+        else
+            box.set_right(s.bx, x2)
+            line.set_x2(s.lSL, x2)
+            line.set_x2(s.lT1, x2)
+            line.set_x2(s.lT2, x2)
+            label.set_x(s.bSL, x2)
+            label.set_x(s.bT1, x2)
+            label.set_x(s.bT2, x2)
+            if showFire and s.fills > 0 and s.fills < 3
+                float fireP2 = s.z1 + s.dir * math.abs(s.z1 - s.z2) / 3
+                if na(s.bire)
+                    s.bire := label.new(x2, fireP2, "불타기 타점 " + f_fmt(fireP2), xloc=xloc.bar_index, style=s.dir == 1 ? label.style_label_up : label.style_label_down, color=color.new(color.orange, 0), textcolor=color.white, size=size.small)
+                label.set_xy(s.bire, x2, fireP2)
+            if s.fills > 0 and na(s.fillBar)
+                s.fillBar := bar_index
+    int _r = 0
+    _r
+
+f_tr(Setup o) =>
+    if not na(o) and f_isTr(o.dir, o.H, o.L, o.fast)
+        if na(tr.get(0))
+            tr.set(0, time)
+        if nz(tr.get(7), -1) != o.drawId
+            tr.set(5, nz(tr.get(5)) + 1)
+            tr.set(7, o.drawId)
+            tr.set(9, time)
+            tr.set(2, na)
+        if not o.done
+            tr.set(1, time)
+        if o.fills > 0 and na(tr.get(2))
+            tr.set(2, time)
+        tr.set(3, o.fills)
+        tr.set(4, o.tp1Hit ? 1 : 0)
+        tr.set(6, o.lvl * 10 + (o.fast ? 1 : 0) + (o.prov ? 100 : 0))
+        tr.set(8, o.done ? 1 : 0)
+    int _t = 0
+    _t
+
+for i = 0 to 23
+    s = act.get(i)
+    f_step(s)
+    f_tr(s)
+if pool.size() > 0
+    for o in pool
+        f_step(o)
+        f_tr(o)
+    for j = pool.size() - 1 to 0
+        if pool.get(j).done
+            pool.remove(j)
+// v91: 열린 포지션 박스가 다른 경로로 사라졌으면 해제
+if onePos and posSt.get(0) != 0
+    bool alive = false
+    for i = 0 to 23
+        o = act.get(i)
+        if not na(o) and not o.done and o.drawId == posSt.get(0)
+            alive := true
+    if pool.size() > 0
+        for o in pool
+            if not o.done and o.drawId == posSt.get(0)
+                alive := true
+    if not alive
+        posSt.set(0, 0)
+        posSt.set(1, bar_index)
+
+// ───────── 표시 규칙: 포지션 있으면 그것만, 나머지는 회색 참고, 먼저 오는 자리 우선 ─────────
+f_vis(Setup s, int mode) =>
+    col = s.dir == 1 ? cLong : cShort
+    bool on = mode > 0
+    bool isRef = mode == 2
+    s.ref := isRef
+    color bg = mode == 1 ? (s.lvl == 0 ? cRef : col) : isRef ? color.new(color.gray, 92) : color.new(col, 100)
+    box.set_bgcolor(s.bx, bg)
+    box.set_border_color(s.bx, mode == 1 ? color.new(s.lvl == 0 ? cRef : col, 20) : isRef ? color.new(color.gray, 60) : color.new(col, 100))
+    box.set_text(s.bx, on ? f_text(s) : "")
+    box.set_text_color(s.bx, mode == 1 ? (s.lvl == 0 ? color.silver : color.white) : isRef ? color.silver : color.new(color.white, 100))
+    color lc = isRef ? color.gray : color.white
+    line.set_color(s.lSL, on ? lc : color.new(lc, 100))
+    line.set_width(s.lSL, isRef ? 1 : 2)
+    line.set_color(s.lT1, on ? (s.tp1Hit ? color.white : color.gray) : color.new(color.gray, 100))
+    line.set_color(s.lT2, on ? (s.fills > 0 ? color.white : color.gray) : color.new(color.gray, 100))
+    label.set_color(s.bSL, mode == 1 ? #d32f2f : color.new(#d32f2f, 100))
+    label.set_textcolor(s.bSL, mode == 1 ? color.white : isRef ? color.gray : color.new(color.white, 100))
+    label.set_textcolor(s.bT1, on ? (s.tp1Hit ? color.lime : color.gray) : color.new(color.gray, 100))
+    label.set_textcolor(s.bT2, on ? (s.fills > 0 ? color.lime : color.gray) : color.new(color.gray, 100))
+    label.set_text(s.bT1, isRef ? f_side(s.dir) + " 예상 TP1 " + f_fmt(s.tp1) : s.tp1Hit ? f_side(s.dir) + " TP1 체결 (" + str.tostring(tp1Pct) + "%) · SL 평단으로 이동" : f_side(s.dir) + " TP1 " + f_fmt(s.tp1) + " · 권장 익절 " + str.tostring(tp1Pct) + "%")
+
+// 표시 선택 (마지막 봉에서는 그리기, 검증 시점에서는 값만 기록)
+var array<Setup> snap = array.new<Setup>(2)
+var array<int> snapM = array.new<int>(2, 0)
+f_pick(bool doVis) =>
+    array<Setup> lv = array.new<Setup>()
+    for i = 0 to 23
+        o = act.get(i)
+        if not na(o) and not o.done and (o.fills > 0 or not needOvl or o.qual)
+            lv.push(o)
+    if pool.size() > 0
+        for o in pool
+            if not o.done and (o.fills > 0 or not needOvl or o.qual)
+                lv.push(o)
+    int nShown = 0
+    if doVis and drawn.size() > 0
+        for o in drawn
+            f_vis(o, 0)
+    Setup e = na
+    snap.set(0, e)
+    snap.set(1, e)
+    snapM.set(0, 0)
+    snapM.set(1, 0)
+    Setup posS = na
+    int posIdx = -1
+    if lv.size() > 0
+        for i = 0 to lv.size() - 1
+            o = lv.get(i)
+            if o.fills > 0 and (na(posS) or nz(o.fillBar, -1) >= nz(posS.fillBar, -1))
+                posS := o
+                posIdx := i
+        for i = 0 to lv.size() - 1
+            o = lv.get(i)
+            float my = math.abs(close - (o.z1 + o.z2) / 2)
+            int rank = 0
+            for o2 in lv
+                float d2 = math.abs(close - (o2.z1 + o2.z2) / 2)
+                if o2.dir == o.dir and o2.fills == 0 and d2 < my
+                    rank += 1
+            int mode = 0
+            if na(posS)
+                mode := rank < maxShow ? 1 : 0
+            else if o.fills > 0
+                if i == posIdx
+                    mode := 1
+            else
+                mode := showRef and rank < maxShow ? 2 : 0
+            if doVis
+                f_vis(o, mode)
+            if mode > 0
+                nShown += 1
+                int si = o.dir == 1 ? 0 : 1
+                if na(snap.get(si)) or (mode == 1 and snapM.get(si) == 2)
+                    snap.set(si, o)
+                    snapM.set(si, mode)
+    [nShown, lv.size()]
+
+var int shown = 0
+var int liveN = 0
+if barstate.islast
+    [a1, b1] = f_pick(true)
+    shown := a1
+    liveN := b1
+plot(shown, "표시 박스 수", display=display.data_window)
+plot(liveN, "진행 중 박스 수", display=display.data_window)
+
+// 검증 출력: snapT 봉에서 방향별 표시 박스 값 (롱 0~11, 숏 12~23). 종류 = 레벨*10 + fast(1) + 진행중(100)
+var float[] sv = array.new_float(26, na)
+if snapT > 0 and time == snapT
+    [a2, b2] = f_pick(false)
+    sv.set(24, a2)
+    sv.set(25, b2)
+    for si = 0 to 1
+        Setup o = snap.get(si)
+        int k = si * 12
+        if not na(o)
+            float lossP = math.abs(o.mid - o.sl0) / o.mid * 100
+            sv.set(k + 0, math.max(o.z1, o.z2))
+            sv.set(k + 1, math.min(o.z1, o.z2))
+            sv.set(k + 2, o.sl0)
+            sv.set(k + 3, lossP)
+            sv.set(k + 4, o.rr)
+            sv.set(k + 5, o.fills)
+            sv.set(k + 6, o.stars)
+            sv.set(k + 7, o.lvl * 10 + (o.fast ? 1 : 0) + (o.prov ? 100 : 0))
+            sv.set(k + 8, snapM.get(si))
+            sv.set(k + 9, (o.caution or snapM.get(si) == 2 or lossP < cautionPct) ? 1 : 0)
+            sv.set(k + 10, o.H)
+            sv.set(k + 11, o.L)
+        else
+            for j = 0 to 11
+                sv.set(k + j, na)
+plot(sv.get(0), "L상단", display=display.data_window)
+plot(sv.get(1), "L하단", display=display.data_window)
+plot(sv.get(2), "LSL", display=display.data_window)
+plot(sv.get(3), "L로스%", display=display.data_window)
+plot(sv.get(4), "L손익비", display=display.data_window)
+plot(sv.get(5), "L체결", display=display.data_window)
+plot(sv.get(6), "L별", display=display.data_window)
+plot(sv.get(7), "L종류", display=display.data_window)
+plot(sv.get(8), "L모드", display=display.data_window)
+plot(sv.get(9), "L신중", display=display.data_window)
+plot(sv.get(10), "L_H", display=display.data_window)
+plot(sv.get(11), "L_L", display=display.data_window)
+plot(sv.get(12), "S상단", display=display.data_window)
+plot(sv.get(13), "S하단", display=display.data_window)
+plot(sv.get(14), "SSL", display=display.data_window)
+plot(sv.get(15), "S로스%", display=display.data_window)
+plot(sv.get(16), "S손익비", display=display.data_window)
+plot(sv.get(17), "S체결", display=display.data_window)
+plot(sv.get(18), "S별", display=display.data_window)
+plot(sv.get(19), "S종류", display=display.data_window)
+plot(sv.get(20), "S모드", display=display.data_window)
+plot(sv.get(21), "S신중", display=display.data_window)
+plot(sv.get(22), "S_H", display=display.data_window)
+plot(sv.get(23), "S_L", display=display.data_window)
+plot(sv.get(24), "검증 표시수", display=display.data_window)
+plot(sv.get(25), "검증 후보수", display=display.data_window)
+plot(tr.get(0), "추적 처음", display=display.data_window)
+plot(tr.get(1), "추적 마지막 생존", display=display.data_window)
+plot(tr.get(2), "추적 첫 체결", display=display.data_window)
+plot(tr.get(3), "추적 체결수", display=display.data_window)
+plot(tr.get(4), "추적 TP1", display=display.data_window)
+plot(tr.get(5), "추적 인스턴스수", display=display.data_window)
+plot(tr.get(6), "추적 종류", display=display.data_window)
+plot(tr.get(8), "추적 종료됨", display=display.data_window)
+plot(tr.get(9), "추적 최신 생성", display=display.data_window)
+plot(tr.get(10), "추적 겹침 거부", display=display.data_window)
+plot(tr.get(11), "추적 중복 거부", display=display.data_window)
+
+// 추세 패널 (추측: 각 프레임 종가 vs 20이평, 진행 중 봉이라 repaint 주의)
+f_sl(tf) =>
+    [c, m] = request.security(syminfo.tickerid, tf, [close, ta.sma(close, 20)], lookahead=barmerge.lookahead_off)
+    c > m ? "L" : "S"
+var table trendTbl = table.new(position.top_right, 2, 9, bgcolor=color.new(color.black, 30), border_width=1)
+if showTrend and barstate.islast
+    array<string> vals = array.from(f_sl("3"), f_sl("5"), f_sl("15"), f_sl("30"), f_sl("60"), f_sl("120"), f_sl("240"), f_sl("D"))
+    array<string> names = array.from("3분", "5분", "15분", "30분", "1시간", "2시간", "4시간", "일봉")
+    table.cell(trendTbl, 0, 0, "추세", text_color=color.white, text_size=size.small)
+    table.cell(trendTbl, 1, 0, "20이평", text_color=color.white, text_size=size.small)
+    for i = 0 to 7
+        string v = array.get(vals, i)
+        table.cell(trendTbl, 0, i + 1, array.get(names, i), text_color=color.white, text_size=size.small)
+        table.cell(trendTbl, 1, i + 1, v, text_color=color.white, bgcolor=v == "L" ? color.new(color.green, 20) : color.new(color.red, 20), text_size=size.small)
