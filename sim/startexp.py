@@ -1,0 +1,35 @@
+import sys, json, time
+sys.path.insert(0, "/home/user/cuong/sim")
+from score import read, parse_tf, symbol_of, snapshots, px
+from cuong import TF_MIN, ms, load, DEFAULTS, Z
+import os
+BEST = {**json.loads(os.environ.get("XCFG","{}")), **DEFAULTS, **Z, "onePos": True, "useArm": True, "armK": 0.0, "zzDevL": 1.5, "zzDevX": 2.0,
+        "fastTop": 1.1227, "killThru": 1, "revivePiv": 2, "useRange": True, "rangeAuto": True, "ovlNoFill": True, **json.loads(os.environ.get("XCFG","{}"))}
+NS = [] if __name__ != "__main__" else [int(x) for x in sys.argv[1].split(",")] if len(sys.argv) > 1 else [500, 1000, 2000, 3000, 5000, 10000, 20000, 0]
+only = sys.argv[2] if len(sys.argv) > 2 else ""
+def judge(r, sim):
+    snap = sim.snapshot(); d = 1 if r["dir"] == "long" else -1
+    o = snap[r["dir"]]
+    for c in snap["shown"]:
+        if c["dir"] == d and abs(c["top"] - px(r["top"])[0]) <= px(r["top"])[1]:
+            o = c; break
+    want = {"main": 1, "ref": 2, "none": 0}[r["shown"]]
+    if not o: return "." if want == 0 else "x"
+    p = abs(o["top"] - px(r["top"])[0]) <= px(r["top"])[1] and (not r["bottom"] or abs(o["bot"] - px(r["bottom"])[0]) <= px(r["bottom"])[1])
+    if not p: return "x"
+    f = r["fills"] == "" or o["fills"] == int(r["fills"])
+    m = o["mode"] == want
+    return ("O" if f and m else str(o["fills"]) if m else "m")
+if __name__ == "__main__":
+  pass
+for r in (read("samples.csv") if __name__ == "__main__" else []):
+    tf, unc = parse_tf(r["tf"]); sym = symbol_of(r)
+    if not tf or tf not in TF_MIN or sym is None or r["fills"] == "": continue
+    if only and not r["id"].startswith(tuple(only.split(","))): continue
+    T = ms(r["screen_utc"]); first = load(tf, sym)[0][0]; ms_tf = TF_MIN[tf] * 60000
+    out = []
+    for N in NS:
+        st = None if N == 0 else T - N * ms_tf
+        if st is not None and st < first: out.append(" "); continue
+        out.append(judge(r, snapshots(BEST, tf, [T], st, sym)[T]))
+    print(f"{r['id']:4} {tf:>3} want f{r['fills']:1} {''.join(out)}", flush=True)

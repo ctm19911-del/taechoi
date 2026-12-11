@@ -43,7 +43,7 @@ DEFAULTS = dict(
     # ext: killFree — killThru only while the box could fill (onePos slot free); a box blocked by an open position survives
     killFree=0,  # 1: only while slot free; 2: not if price first entered the box while blocked by a position; 3: only if the box is crossed within one bar from outside (prev close beyond z1)
     # ext: ovlNoFill — a filled (position) box does not block a new box by overlap
-    ovlNoFill=False,
+    ovlNoFill=False, ovlFast=False,
     # ext: reTouch — after the first fill, each new entry into the box from outside (a whole bar beyond z1 in between) adds one fill
     reAway=0.0,  # reTouch: the leaving bar must also reach reAway x R beyond z1
     reTouch=0,  # 1: always; 2: only before TP1
@@ -276,6 +276,7 @@ class Sim:
         self.posSt = [0, -1]
         self.bi = -1
         self.hs, self.ls, self.cs, self.ts = [], [], [], []
+        self._newFast = False
         self.ended: list[Box] = []  # positions (fills>0) that ended, in order
         self.boxes: list[Box] = []  # every box ever drawn (for tracing)
         self.killed: list[Box] = []  # boxes removed by killThru (revive candidates)
@@ -351,6 +352,8 @@ class Sim:
             return False
         if self.cfg["ovlNoFill"] and o.fills > 0:
             return False
+        if self.cfg["ovlFast"] and o.fast and not self._newFast:  # existing fast box doesn't block a normal box
+            return False
         ot, ob = o.top, o.bot
         ov = min(top, ot) - max(bot, ob)
         w = min(top - bot, ot - ob)
@@ -381,6 +384,7 @@ class Sim:
         if not (lvl > 0 or c["showSmall"]):
             return
         n = self.f_make(d, lvl, H, L, fast, ext)
+        self._newFast = fast
         if n is not None:
             n.qual = self.f_qual(n)
             if c["trimBox"] and not fast and n.qual:
