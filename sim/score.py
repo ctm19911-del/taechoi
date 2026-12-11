@@ -10,7 +10,8 @@ from collections import defaultdict
 from cuong import Sim, TF_MIN, load, ms, iso, Z
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-TOL = 3.0
+TOL = 3.0      # old absolute tolerance (kept for reference)
+TOLPCT = 0.05  # match tolerance = ±0.05% of the read price (same as the daily test)
 
 
 def read(name):
@@ -67,11 +68,11 @@ def snapshots(cfg, tf, times, start=None, sym="BTCUSDT"):
 
 
 def px(v):
-    """Price cell -> (value, tolerance). '4710x' (last digit unreadable) -> (47105, TOL + 5)."""
+    """Price cell -> (value, tolerance ±TOLPCT%). '4710x' (last digit unreadable) -> (47105, tol + 5)."""
     v = v.strip()
     if v.endswith("x"):
-        return float(v[:-1] + "5"), TOL + 5
-    return float(v), TOL
+        f = float(v[:-1] + "5"); return f, f * TOLPCT / 100 + 5
+    f = float(v); return f, f * TOLPCT / 100
 
 
 def text_flags(txt):

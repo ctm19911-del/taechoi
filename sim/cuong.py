@@ -69,6 +69,10 @@ DEFAULTS = dict(
     posCool=0,
     # ext: rangeExpire — range box silently ends when its leg end (short: L, long: H) drops out of the range window
     rangeExpire=False,
+    # ext: minimum wave size by TF — minLeg × max(1, tfMin)^minLegK, and for tfMin >= 60 at least minLeg60 (%)
+    minLegK=0.0, minLeg60=0.0,
+    # ext: sameEndBig — of unfilled boxes sharing the wave end (long: H, short: L) and fast flag, show only the biggest wave
+    sameEndBig=False,
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
 )
@@ -316,10 +320,17 @@ class Sim:
             return None
         return sum(self.cs[-52:]) / 52
 
+    def minLegEff(self):
+        c = self.cfg
+        m = c["minLeg"] * max(1.0, self.tfMin) ** c["minLegK"]
+        if self.tfMin >= 60:
+            m = max(m, c["minLeg60"])
+        return m
+
     def f_make(self, d, lvl, H, L, fast, isDeep):
         c = self.cfg
         R = H - L
-        if not (R > 0 and R / L >= c["minLeg"] / 100):
+        if not (R > 0 and R / L >= self.minLegEff() / 100):
             return None
         for sk in c.get("_skip", ()):  # debug only: [dir, H, L, tfMin]
             if sk[0] == d and abs(sk[1] - H) < 0.5 and abs(sk[2] - L) < 0.5 and sk[3] == self.tfMin:
@@ -585,7 +596,7 @@ class Sim:
                 self.f_provSpawn(lvl, d, H, L, True, 8)
         H2 = lg.runMax if d == 1 else lg.aMax
         L2 = lg.aMin if d == 1 else lg.runMin
-        if H2 is not None and L2 is not None and (H2 - L2) / L2 >= c["minLeg"] / 100:
+        if H2 is not None and L2 is not None and (H2 - L2) / L2 >= self.minLegEff() / 100:
             self.f_provSpawn(lvl, -d, H2, L2, False, 16)
             if c["showFast"]:
                 self.f_provSpawn(lvl, -d, H2, L2, True, 16)
@@ -748,6 +759,11 @@ class Sim:
         nov = not self.cfg["needOvl"]
         lv = [o for o in self.act if o is not None and not o.done and (o.fills > 0 or nov or o.qual)]
         lv += [o for o in self.pool if not o.done and (o.fills > 0 or nov or o.qual)]
+        if self.cfg["sameEndBig"]:
+            def end(o): return o.H if o.dir == 1 else o.L
+            lv = [o for o in lv if o.fills > 0 or not any(
+                o2 is not o and o2.dir == o.dir and o2.fast == o.fast and end(o2) == end(o) and (o2.H - o2.L) > (o.H - o.L)
+                for o2 in lv)]
         return lv
 
     def f_pick(self):

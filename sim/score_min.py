@@ -19,6 +19,6 @@ def run(cfg, verbose=False):
 
 if __name__ == "__main__":
     BEST = {**DEFAULTS, **Z, "onePos": True, "useArm": True, "armK": 0.0, "zzDevL": 1.5, "zzDevX": 2.0,
-            "fastTop": 1.1227, "killThru": 1, "revivePiv": 2}
+            "fastTop": 1.13, "killThru": 1, "revivePiv": 2}
     extra = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
     print(run({**BEST, **extra}, verbose=True))
