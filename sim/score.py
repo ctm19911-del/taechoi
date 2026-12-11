@@ -26,7 +26,10 @@ def parse_tf(raw):
 
 def symbol_of(row):
     n = row.get("notes", "")
-    if "SOXL" in n or "Bitget" in n or ("Bybit" in n and "Binance" not in n):
+    if "SOXL" in n or "Bitget" in n:
+        return None
+    by, bn = n.find("Bybit"), n.find("Binance")
+    if by >= 0 and (bn < 0 or by < bn):  # exchange = the first one named in notes
         return None
     return "ETHUSDT" if "ETHUSDT" in n else "BTCUSDT"
 
