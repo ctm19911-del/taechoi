@@ -58,7 +58,13 @@ DEFAULTS = dict(
     # ext: rangeAuto — range box length is time-based: rangeLen bars of 15m (rangeLen*15/tfMin bars)
     rangeAuto=False,
     # ext: regenEdge — on regen, the box left edge (born) is the pivot bar itself instead of the confirm bar
-    regenEdge=False,
+    regenEdge=False, zzRevExt=False,
+    # ext: posGray — how an open position grays other boxes: 2 all (Pine), 1 same direction only, 0 never
+    posGray=2,
+    # ext: fastTpMid — fast boxes take TP from the box mid on every TF (tpMode 자동 uses the anchor at 15m+)
+    fastTpMid=False,
+    # ext: fastTpFix — tp2Auto leaves fast boxes alone (TP stays on the wave the box was built from)
+    fastTpFix=False,
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
 )
@@ -141,6 +147,7 @@ class Leg:
         self.zzDir = 0
         self.zzH = self.zzHb = self.zzL = self.zzLb = None
         self.pUpL = self.pUpH = self.pDnH = self.pDnL = None
+        self.eL = self.eLb = self.eH = self.eHb = None  # ext: extreme since last pivot (zzRevExt)
 
     def _pivots(self):
         s, n = self.sim, self.len
@@ -190,21 +197,35 @@ class Leg:
                     self.zzH, self.zzHb, self.runMax, self.aMin = high, i, high, None
                 else:
                     self.aMin = low if self.aMin is None else min(self.aMin, low)
-                if low <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb:
+                if i == self.zzHb:
+                    self.eL = self.eLb = None
+                elif self.eL is None or low < self.eL:
+                    self.eL, self.eLb = low, i
+                ext = c["zzRevExt"] and self.eL is not None
+                lowX, lowXb = (self.eL, self.eLb) if ext else (low, i)
+                if lowX <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb:
                     self.lastH, self.lastHb = self.zzH, self.zzHb
                     newLeg = 1
                     self.zzDir = -1
-                    self.zzL, self.zzLb, self.runMin, self.aMax = low, i, low, None
+                    self.zzL, self.zzLb, self.runMin, self.aMax = lowX, lowXb, lowX, None
+                    self.eH, self.eHb = (None, None) if lowXb == i else (high, i)
             else:
                 if low < self.zzL:
                     self.zzL, self.zzLb, self.runMin, self.aMax = low, i, low, None
                 else:
                     self.aMax = high if self.aMax is None else max(self.aMax, high)
-                if high >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb:
+                if i == self.zzLb:
+                    self.eH = self.eHb = None
+                elif self.eH is None or high > self.eH:
+                    self.eH, self.eHb = high, i
+                ext = c["zzRevExt"] and self.eH is not None
+                highX, highXb = (self.eH, self.eHb) if ext else (high, i)
+                if highX >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb:
                     self.lastL, self.lastLb = self.zzL, self.zzLb
                     newLeg = -1
                     self.zzDir = 1
-                    self.zzH, self.zzHb, self.runMax, self.aMin = high, i, high, None
+                    self.zzH, self.zzHb, self.runMax, self.aMin = highX, highXb, highX, None
+                    self.eL, self.eLb = (None, None) if highXb == i else (low, i)
         else:
             ph, pl = self._pivots()
             hs, ls = s.hs, s.ls
@@ -322,7 +343,7 @@ class Sim:
                 z1, z2, sl, anchor = L + 0.786 * R, L + 0.886 * R, H + slBuf * R, H
         mid = (z1 + z2) / 2
         legEnd = H if d == 1 else L
-        useMid = c["tpMode"] == "박스중간" or (c["tpMode"] == "자동" and self.tfMin < 15)
+        useMid = c["tpMode"] == "박스중간" or (c["tpMode"] == "자동" and (self.tfMin < 15 or (fast and c["fastTpMid"])))
         base0 = mid if useMid else anchor
         tp1 = base0 + c["tp1Ratio"] * (legEnd - base0)
         tp2 = (base0 + c["tp2Ratio"] * (legEnd - base0)) * (1 - d * ((c["tpFrontS"] if useMid else c["tpFront"]) / 100))
@@ -594,13 +615,13 @@ class Sim:
         if s.fast and not s.broke and (high > s.H if s.dir == -1 else low < s.L):
             s.broke = True
         e1, e2, e3 = s.z1, s.mid, s.z2
-        if c["tp2Auto"] and not s.prov:
+        if c["tp2Auto"] and not s.prov and not (s.fast and c["fastTpFix"]):
             lg = self.legs[s.lvl]
             curH, curL = lg.legH, lg.legL
             if curH is not None and curL is not None:
                 legEnd2 = curH if s.dir == 1 else curL
                 anchor2 = s.z2 if s.fast else (curL if s.dir == 1 else curH)
-                useMid2 = c["tpMode"] == "박스중간" or (c["tpMode"] == "자동" and self.tfMin < 15)
+                useMid2 = c["tpMode"] == "박스중간" or (c["tpMode"] == "자동" and (self.tfMin < 15 or (s.fast and c["fastTpMid"])))
                 base02 = s.mid if useMid2 else anchor2
                 ntp1 = base02 + c["tp1Ratio"] * (legEnd2 - base02)
                 ntp2 = (base02 + c["tp2Ratio"] * (legEnd2 - base02)) * (1 - s.dir * ((c["tpFrontS"] if useMid2 else c["tpFront"]) / 100))
@@ -730,7 +751,8 @@ class Sim:
         for i, o in enumerate(lv):
             my = abs(self.close - (o.z1 + o.z2) / 2)
             rank = sum(1 for o2 in lv if o2.dir == o.dir and o2.fills == 0 and abs(self.close - (o2.z1 + o2.z2) / 2) < my)
-            if posS is None:
+            pg = c["posGray"]
+            if posS is None or (o.fills == 0 and (pg == 0 or (pg == 1 and posS.dir != o.dir))):
                 mode = 1 if rank < c["maxShow"] else 0
             elif o.fills > 0:
                 mode = 1 if i == posIdx else 0
