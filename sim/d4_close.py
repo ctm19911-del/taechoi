@@ -1,8 +1,9 @@
 import sys; sys.path.insert(0,'/home/user/cuong/sim')
 from startexp import BEST; from cuong import Sim, load, iso, ms
+PC=int(sys.argv[1]) if len(sys.argv)>1 else 0
 T=ms("2026-12-11T14:09:07Z"); bars=load("60","BTCX")
 def run(X):
-    s=Sim({**BEST,"ovlFast":True,"zzDevX":3.0},60)
+    s=Sim({**BEST,"ovlFast":True,"zzDevX":3.0,"posCool":PC},60)
     for b in bars:
         if b[0]>T: break
         s.step(*b)

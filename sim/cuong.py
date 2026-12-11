@@ -65,6 +65,10 @@ DEFAULTS = dict(
     fastTpMid=False,
     # ext: fastTpFix — tp2Auto leaves fast boxes alone (TP stays on the wave the box was built from)
     fastTpFix=False,
+    # ext: posCool — extra bars after a position ends before another box may fill or arm (0 = Pine)
+    posCool=0,
+    # ext: rangeExpire — range box silently ends when its leg end (short: L, long: H) drops out of the range window
+    rangeExpire=False,
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
 )
@@ -550,6 +554,7 @@ class Sim:
             self._newFast = fast
             if n is not None:
                 n.qual = isRange or self.f_qual(n)
+                n.isRange = isRange
                 if self.cfg["trimBox"] and not fast and n.qual:
                     n.z1 = n.z2 + d * 0.1 * abs(n.z1 - n.z2)
             if n is not None and self.f_dupOf(d, n.top, n.bot, slot):
@@ -596,6 +601,12 @@ class Sim:
             return
         hs, ls = self.hs[-n:], self.ls[-n:]
         rgH, rgL = max(hs), min(ls)
+        if c["rangeExpire"]:  # ext: a range box ends (no label) once its leg end leaves the range window
+            for o in list(self.act) + list(self.pool):
+                if o is not None and not o.done and getattr(o, "isRange", False) and \
+                        ((o.dir == -1 and o.L < rgL) or (o.dir == 1 and o.H > rgH)):
+                    o.done = True
+                    o.expired = True
         # ta.highestbars/lowestbars: offset (<=0) of the extreme; ties -> most recent bar
         rgHb = -(n - 1 - max(j for j, v in enumerate(hs) if v == rgH))
         rgLb = -(n - 1 - max(j for j, v in enumerate(ls) if v == rgL))
@@ -630,7 +641,7 @@ class Sim:
                 if ntp2 != s.tp2 and (ntp2 > s.z1 if s.dir == 1 else ntp2 < s.z1):
                     s.tp2 = ntp2
         before = s.fills
-        allowed = (not c["onePos"]) or s.fills > 0 or (self.posSt[0] == 0 and self.bi > self.posSt[1])
+        allowed = (not c["onePos"]) or s.fills > 0 or (self.posSt[0] == 0 and self.bi > self.posSt[1] + c["posCool"])
         canFill = allowed and ((not c["useArm"]) or s.armed or s.fills > 0)
         if canFill:
             if s.dir == 1:
