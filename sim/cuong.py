@@ -41,7 +41,7 @@ DEFAULTS = dict(
     # 1 = only if not armed, 2 = any unfilled box.
     killThru=0,
     # ext: killFree — killThru only while the box could fill (onePos slot free); a box blocked by an open position survives
-    killFree=False,
+    killFree=0,  # 1: only while slot free; 2: not if price first entered the box while blocked by a position; 3: only if the box is crossed within one bar from outside (prev close beyond z1)
     # ext: ovlNoFill — a filled (position) box does not block a new box by overlap
     ovlNoFill=False,
     # ext: ovlMin>0 — new box is blocked only if overlap >= ovlMin x narrower width (default rule: any touch within -10%)
@@ -99,6 +99,8 @@ class Box:
     drawId: int = 0
     qual: bool = True
     armed: bool = False
+    touched: bool = False
+    touchBlocked: bool = False
     # bookkeeping (not in Pine)
     born: int = 0          # creation bar time (ms) = box left edge
     fillT: int | None = None
@@ -285,6 +287,9 @@ class Sim:
         R = H - L
         if not (R > 0 and R / L >= c["minLeg"] / 100):
             return None
+        for sk in c.get("_skip", ()):  # debug only: [dir, H, L, tfMin]
+            if sk[0] == d and abs(sk[1] - H) < 0.5 and abs(sk[2] - L) < 0.5 and sk[3] == self.tfMin:
+                return None
         slBuf = c["slBuf"] / 100
         ft = 0.99 if c["use11"] else c["fastTop"]
         fb = 1.01 if c["use11"] else 1.27
@@ -602,6 +607,9 @@ class Sim:
                 if s.fills < 1 and high >= e1: s.fills = 1
                 if s.fills < 2 and high >= e2: s.fills = 2
                 if s.fills < 3 and high >= e3: s.fills = 3
+        if not s.touched and (low <= e1 if s.dir == 1 else high >= e1):
+            s.touched = True
+            s.touchBlocked = not allowed
         armLv = e1 + s.dir * c["armK"] * (s.H - s.L)
         if allowed and not s.armed and (low > armLv if s.dir == 1 else high < armLv):
             s.armed = True
@@ -627,7 +635,7 @@ class Sim:
         else:
             if (high > s.H if s.dir == 1 else low < s.L):
                 endTxt = "미체결 · 파동 갱신"
-            elif c["killThru"] and (c["killThru"] == 2 or not s.armed) and (allowed or not c["killFree"]) and (low <= e3 if s.dir == 1 else high >= e3):
+            elif c["killThru"] and (c["killThru"] == 2 or not s.armed) and (c["killFree"] == 0 or (c["killFree"] == 1 and allowed) or (c["killFree"] == 2 and not s.touchBlocked) or (c["killFree"] == 3 and len(self.cs) > 1 and (self.cs[-2] > e1 if s.dir == 1 else self.cs[-2] < e1))) and (low <= e3 if s.dir == 1 else high >= e3):
                 endTxt = "미체결 · 박스 통과"
         if endTxt:
             s.done = True
