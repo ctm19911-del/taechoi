@@ -6,7 +6,7 @@ from datetime import date, timedelta
 URL = "https://data.binance.vision/data/futures/um/daily/klines/{s}/1m/{s}-1m-{d}.zip"
 SYM = "BTCUSDT"
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
-START = date(2026, 11, 20)
+START = date(2026, 10, 15)
 
 def day(d):
     try:
@@ -48,5 +48,5 @@ if __name__ == "__main__":
         rows += day(d); d += timedelta(days=1)
     rows.sort()
     save(rows, "1m")
-    for iv, ms in [("5m", 300_000), ("15m", 900_000), ("30m", 1_800_000), ("1h", 3_600_000)]:
+    for iv, ms in [("5m", 300_000), ("15m", 900_000), ("30m", 1_800_000), ("1h", 3_600_000), ("4h", 14_400_000)]:
         save(agg(rows, ms), iv)

@@ -59,6 +59,8 @@ DEFAULTS = dict(
     rangeAuto=False,
     # ext: regenEdge — on regen, the box left edge (born) is the pivot bar itself instead of the confirm bar
     regenEdge=False,
+    # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
+    zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
 )
 
 # Setting "Z" from the task sheet
@@ -161,6 +163,8 @@ class Leg:
         newLeg = 0
         zzDev = (c["zzDevS"] if L == s.lenS else c["zzDevM"] if L == s.lenM
                  else c["zzDevL"] if L == s.lenL else c["zzDevX"]) / 100
+        if c["zzScale"] and s.tfMin > 15 and (not c["zzScaleX"] or L == s.lenX):  # ext: reversal % grows with TF above 15m
+            zzDev *= (s.tfMin / 15.0) ** c["zzScale"]
         zz = c["useZigzag"]
         if c["useCascade"]:
             raise NotImplementedError("useCascade not ported")
@@ -771,8 +775,8 @@ class Sim:
 
 # ---------------- data / runners ----------------
 _cache: dict = {}
-TF_MIN = {"1": 1, "5": 5, "15": 15, "30": 30, "60": 60, "1s": 1 / 60, "10s": 1 / 6, "15s": 0.25, "30s": 0.5}
-TF_FILE = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "1s": "1s", "10s": "10s", "15s": "15s", "30s": "30s"}
+TF_MIN = {"1": 1, "5": 5, "15": 15, "30": 30, "60": 60, "240": 240, "1s": 1 / 60, "10s": 1 / 6, "15s": 0.25, "30s": 0.5}
+TF_FILE = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "240": "4h", "1s": "1s", "10s": "10s", "15s": "15s", "30s": "30s"}
 
 
 def load(tf: str, sym: str = "BTCUSDT"):
