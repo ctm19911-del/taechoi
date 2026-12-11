@@ -1,0 +1,18 @@
+720 configs
+0 3s
+200 48s
+400 93s
+600 137s
+TOP 10 (all, aux, text):
+['armK', 'fastTop', 'killThru', 'onePos', 'revivePiv', 'showProv', 'useArm', 'useRange', 'useXL', 'zzDevL', 'zzDevM', 'zzDevX', 'all', 'price', 'fills', 'mode', 'text', 'aux', 'rows(B1..B10)']
+[0, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 2.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 3.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.02, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 2.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.02, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 3.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.05, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 2.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.05, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 3.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.1, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 2.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.1, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 3.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.2, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 2.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+[0.2, 1.1227, 1, True, 2, False, True, False, True, 1.5, 0.8, 3.0, 0.8, 0.8, 0.9, 0.9, 0.643, 0.667, '1111101110']
+saved /home/user/cuong/sim/../results/sweep_20261211_kill.csv

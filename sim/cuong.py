@@ -1,0 +1,796 @@
+"""Python port of TradingView Pine "쿠박스 재현 v1" (v95).
+
+Bar-by-bar, oldest to newest, same call order as the Pine script:
+  f_leg x4 -> f_onLeg (lvl 0,1,2,[3]) -> f_range -> f_prov x3(+XL)
+  -> f_step over act[0..23] then pool -> pool cleanup -> onePos alive check
+  -> f_pick (at the snapshot bar only).
+
+Drawing calls (box/line/label) are dropped; only state that affects values is kept.
+Settings live in one dict (DEFAULTS = Pine defaults). Extra keys marked "ext" are
+experiment toggles that do not exist in v95; their default reproduces v95.
+"""
+from __future__ import annotations
+
+import copy
+import csv
+import math
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+MINTICK = 0.1
+
+DEFAULTS = dict(
+    autoLen=True, lenSi=5, lenMi=12, lenLi=30, useXL=False, lenXi=60,
+    useMerge=False, useZigzag=False, useCascade=False, useSplitHL=False,
+    ovlPoolOnly=True, zzDevS=0.2, zzDevM=0.5, zzDevL=1.0, zzDevX=2.0, zzMinBars=3,
+    minLeg=1.0, slBuf=0.5, tpFront=0.04, tpFrontS=0.01, tp1Ratio=0.53, useDeep=False,
+    cautionPct=0.26, tp2Ratio=1.13, srTol=0.1, showSmall=False, maxKeep=10,
+    tpMode="자동", showFast=True, use11=False, trimBox=False, tp2Auto=True,
+    showProv=True, useRange=True, rangeLen=500, ovPct=0, maxShow=1, showRef=True,
+    needOvl=True, onePos=False, useArm=False, armK=0.0,
+    # ext (not in v95): fast box top coefficient
+    fastTop=1.13,
+    # ext: hypothesis 1 — earlyPiv>0: when a left/right-N pivot confirms at the running zigzag
+    # extreme of a level, spawn that level's (L, running max) box right away (before the zigzag
+    # reversal). regen: on every later N-pivot in the box direction's swing (new swing high for
+    # longs, low for shorts), re-create live boxes: 1 = unfilled only, 2 = also open positions.
+    earlyPiv=0, regen=0, regenPiv=2,
+    # ext: killThru — an unfilled box whose far edge (z2) is traded through is removed.
+    # 1 = only if not armed, 2 = any unfilled box.
+    killThru=0,
+    # ext: revivePiv>0 — a box removed by killThru comes back (new instance, fills 0, unarmed)
+    # when a left/right-N pivot confirms beyond the box start line (swing high above top for
+    # longs, swing low below bottom for shorts), unless price broke the wave end (L/H) meanwhile.
+    revivePiv=0,
+    # ext: apply useMerge only to levels >= mergeMin (0 = all levels, as in Pine)
+    mergeMin=0,
+    # ext: rangeAuto — range box length is time-based: rangeLen bars of 15m (rangeLen*15/tfMin bars)
+    rangeAuto=False,
+    # ext: regenEdge — on regen, the box left edge (born) is the pivot bar itself instead of the confirm bar
+    regenEdge=False,
+)
+
+# Setting "Z" from the task sheet
+Z = dict(useZigzag=True, useXL=True, useSplitHL=False, needOvl=False, useRange=False, showProv=False)
+
+
+def pround(x):  # Pine math.round: half away from zero
+    return int(math.floor(x + 0.5)) if x >= 0 else -int(math.floor(-x + 0.5))
+
+
+def nz(x, d=0):
+    return d if x is None else x
+
+
+@dataclass
+class Box:
+    dir: int
+    lvl: int
+    H: float
+    L: float
+    z1: float
+    z2: float
+    mid: float
+    sl: float
+    tp1: float
+    tp2: float
+    rr: float
+    caution: bool = False
+    fast: bool = False
+    stars: int = 0
+    trend: str = ""
+    fills: int = 0
+    avg: float | None = None
+    tp1Hit: bool = False
+    done: bool = False
+    broke: bool = False
+    prov: bool = False
+    sl0: float | None = None
+    ref: bool = False
+    fillBar: int | None = None
+    drawId: int = 0
+    qual: bool = True
+    armed: bool = False
+    # bookkeeping (not in Pine)
+    born: int = 0          # creation bar time (ms) = box left edge
+    fillT: int | None = None
+    endT: int | None = None
+    endTxt: str = ""
+    Hb: int | None = None  # bar index of H / L (for regen)
+    Lb: int | None = None
+
+    @property
+    def top(self):
+        return max(self.z1, self.z2)
+
+    @property
+    def bot(self):
+        return min(self.z1, self.z2)
+
+    @property
+    def kind(self):
+        return self.lvl * 10 + (1 if self.fast else 0) + (100 if self.prov else 0)
+
+    def lossPct(self):
+        return abs(self.mid - self.sl0) / self.mid * 100
+
+
+class Leg:
+    """f_leg(len): one instance per call site (Pine function-local `var`)."""
+
+    def __init__(self, sim, length):
+        self.sim, self.len = sim, length
+        self.lastH = self.lastHb = self.lastL = self.lastLb = None
+        self.runMax = self.runMin = self.aMin = self.aMax = None
+        self.zzDir = 0
+        self.zzH = self.zzHb = self.zzL = self.zzLb = None
+        self.pUpL = self.pUpH = self.pDnH = self.pDnL = None
+
+    def _pivots(self):
+        s, n = self.sim, self.len
+        i = s.bi
+        ph = pl = None
+        if i >= 2 * n:
+            c = i - n
+            hs, ls = s.hs, s.ls
+            hc, lc = hs[c], ls[c]
+            if all(hc > hs[j] for j in range(c - n, c)) and all(hc >= hs[j] for j in range(c + 1, i + 1)):
+                ph = hc
+            if all(lc < ls[j] for j in range(c - n, c)) and all(lc <= ls[j] for j in range(c + 1, i + 1)):
+                pl = lc
+        return ph, pl
+
+    def step(self):
+        s, c = self.sim, self.sim.cfg
+        i, high, low = s.bi, s.high, s.low
+        L = self.len
+        newLeg = 0
+        zzDev = (c["zzDevS"] if L == s.lenS else c["zzDevM"] if L == s.lenM
+                 else c["zzDevL"] if L == s.lenL else c["zzDevX"]) / 100
+        zz = c["useZigzag"]
+        if c["useCascade"]:
+            raise NotImplementedError("useCascade not ported")
+        if zz:
+            mb = c["zzMinBars"]
+            if self.zzDir == 0:
+                if self.zzH is None:
+                    self.zzH, self.zzHb, self.zzL, self.zzLb = high, i, low, i
+                    self.runMax, self.runMin = high, low
+                else:
+                    if high > self.zzH:
+                        self.zzH, self.zzHb, self.runMax = high, i, high
+                if low < self.zzL:
+                    self.zzL, self.zzLb, self.runMin = low, i, low
+                    if high >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb:
+                        self.zzDir = 1
+                        self.lastL, self.lastLb, self.aMin = self.zzL, self.zzLb, None
+                    elif low <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb:
+                        self.zzDir = -1
+                        self.lastH, self.lastHb, self.aMax = self.zzH, self.zzHb, None
+            elif self.zzDir == 1:
+                if high > self.zzH:
+                    self.zzH, self.zzHb, self.runMax, self.aMin = high, i, high, None
+                else:
+                    self.aMin = low if self.aMin is None else min(self.aMin, low)
+                if low <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb:
+                    self.lastH, self.lastHb = self.zzH, self.zzHb
+                    newLeg = 1
+                    self.zzDir = -1
+                    self.zzL, self.zzLb, self.runMin, self.aMax = low, i, low, None
+            else:
+                if low < self.zzL:
+                    self.zzL, self.zzLb, self.runMin, self.aMax = low, i, low, None
+                else:
+                    self.aMax = high if self.aMax is None else max(self.aMax, high)
+                if high >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb:
+                    self.lastL, self.lastLb = self.zzL, self.zzLb
+                    newLeg = -1
+                    self.zzDir = 1
+                    self.zzH, self.zzHb, self.runMax, self.aMin = high, i, high, None
+        else:
+            ph, pl = self._pivots()
+            hs, ls = s.hs, s.ls
+            lo = max(0, i - L + 1)
+            if ph is not None:
+                self.lastH, self.lastHb = ph, i - L
+                self.runMin = min(ls[lo:i + 1])
+                mn = mxA = None
+                for k in range(L - 1, -1, -1):
+                    j = i - k
+                    if j < 0:
+                        continue
+                    if mn is None or ls[j] <= mn:
+                        mn, mxA = ls[j], None
+                    else:
+                        mxA = hs[j] if mxA is None else max(mxA, hs[j])
+                self.aMax = mxA
+                if self.lastL is not None and self.lastLb < self.lastHb:
+                    newLeg = 1
+            elif self.runMin is not None:
+                if low <= self.runMin:
+                    self.runMin, self.aMax = low, None
+                else:
+                    self.aMax = high if self.aMax is None else max(self.aMax, high)
+            if pl is not None:
+                self.lastL, self.lastLb = pl, i - L
+                self.runMax = max(hs[lo:i + 1])
+                mx = mnA = None
+                for k in range(L - 1, -1, -1):
+                    j = i - k
+                    if j < 0:
+                        continue
+                    if mx is None or hs[j] >= mx:
+                        mx, mnA = hs[j], None
+                    else:
+                        mnA = ls[j] if mnA is None else min(mnA, ls[j])
+                self.aMin = mnA
+                if self.lastH is not None and self.lastHb < self.lastLb:
+                    newLeg = -1
+            elif self.runMax is not None:
+                if high >= self.runMax:
+                    self.runMax, self.aMin = high, None
+                else:
+                    self.aMin = low if self.aMin is None else min(self.aMin, low)
+
+        legH, legL = self.lastH, self.lastL
+        mg = c["useMerge"] and self.sim.legs.index(self) >= c["mergeMin"] if self in self.sim.legs else c["useMerge"]
+        if newLeg == 1:
+            if mg and self.pUpH is not None and self.lastH > self.pUpH and self.lastL > self.pUpL:
+                legL = self.pUpL
+            self.pUpL, self.pUpH = legL, self.lastH
+        if newLeg == -1:
+            if mg and self.pDnH is not None and self.lastL < self.pDnL and self.lastH < self.pDnH:
+                legH = self.pDnH
+            self.pDnH, self.pDnL = legH, self.lastL
+        self.newLeg, self.legH, self.legL = newLeg, legH, legL
+        return self
+
+
+class Sim:
+    def __init__(self, cfg: dict | None, tf_min: float):
+        self.cfg = c = {**DEFAULTS, **(cfg or {})}
+        self.tfMin = tf_min
+        fa = lambda base, minv: (max(minv, min(600, pround(base * 15.0 / tf_min))) if c["autoLen"] else base)
+        self.lenS, self.lenM = c["lenSi"], c["lenMi"]
+        self.lenL = max(self.lenM + 1, fa(c["lenLi"], 5))
+        self.lenX = fa(c["lenXi"], 5)
+        self.legs = [Leg(self, n) for n in (self.lenS, self.lenM, self.lenL, self.lenX)]
+        self.act: list[Box | None] = [None] * 24
+        self.pool: list[Box] = []
+        self.pivots: list[float] = []
+        self.drawSeq = 0
+        self.posSt = [0, -1]
+        self.bi = -1
+        self.hs, self.ls, self.cs, self.ts = [], [], [], []
+        self.ended: list[Box] = []  # positions (fills>0) that ended, in order
+        self.boxes: list[Box] = []  # every box ever drawn (for tracing)
+        self.killed: list[Box] = []  # boxes removed by killThru (revive candidates)
+
+    # ---- helpers ----
+    def ma52(self):
+        if len(self.cs) < 52:
+            return None
+        return sum(self.cs[-52:]) / 52
+
+    def f_make(self, d, lvl, H, L, fast, isDeep):
+        c = self.cfg
+        R = H - L
+        if not (R > 0 and R / L >= c["minLeg"] / 100):
+            return None
+        slBuf = c["slBuf"] / 100
+        ft = 0.99 if c["use11"] else c["fastTop"]
+        fb = 1.01 if c["use11"] else 1.27
+        if d == 1:
+            if fast:
+                z1, z2 = H - ft * R, H - fb * R
+                sl = z2 - slBuf * R
+                anchor = z2
+            elif isDeep:
+                z1, z2, sl, anchor = H - 0.886 * R, L, L - slBuf * R, L
+            else:
+                z1, z2, sl, anchor = H - 0.786 * R, H - 0.886 * R, L - slBuf * R, L
+        else:
+            if fast:
+                z1, z2 = L + ft * R, L + fb * R
+                sl = z2 + slBuf * R
+                anchor = z2
+            elif isDeep:
+                z1, z2, sl, anchor = L + 0.886 * R, H, H + slBuf * R, H
+            else:
+                z1, z2, sl, anchor = L + 0.786 * R, L + 0.886 * R, H + slBuf * R, H
+        mid = (z1 + z2) / 2
+        legEnd = H if d == 1 else L
+        useMid = c["tpMode"] == "박스중간" or (c["tpMode"] == "자동" and self.tfMin < 15)
+        base0 = mid if useMid else anchor
+        tp1 = base0 + c["tp1Ratio"] * (legEnd - base0)
+        tp2 = (base0 + c["tp2Ratio"] * (legEnd - base0)) * (1 - d * ((c["tpFrontS"] if useMid else c["tpFront"]) / 100))
+        rr = abs(tp1 - mid) / max(abs(mid - sl), MINTICK)
+        ma = self.ma52()
+        trend = "순추세" if ma is not None and ((d == 1 and self.close > ma) or (d == -1 and self.close < ma)) else "역추세"
+        return Box(dir=d, lvl=lvl, H=H, L=L, z1=z1, z2=z2, mid=mid, sl=sl, tp1=tp1, tp2=tp2, rr=rr,
+                   fast=fast, trend=trend, sl0=sl, born=self.t)
+
+    def f_draw(self, b: Box):
+        self.drawSeq += 1
+        b.drawId = self.drawSeq
+        self.boxes.append(b)
+
+    def f_stars(self, s: Box):
+        n = 0
+        top, bot = s.top, s.bot
+        for o in self.act:
+            if o is not None and not (o.lvl == s.lvl and o.fast == s.fast):
+                if not o.done and o.dir == s.dir and o.bot <= top and o.top >= bot:
+                    n += 1
+        for o in self.pool:
+            if not (o.lvl == s.lvl and o.fast == s.fast) and not o.done and o.dir == s.dir and o.bot <= top and o.top >= bot:
+                n += 1
+        tol = self.cfg["srTol"] / 100
+        sr = any(p <= top * (1 + tol) and p >= bot * (1 - tol) and p != s.H and p != s.L for p in self.pivots)
+        return n + (1 if sr else 0)
+
+    def f_ovl(self, o, d, top, bot):
+        if o is None or o.done or o.dir != d:
+            return False
+        ot, ob = o.top, o.bot
+        ov = min(top, ot) - max(bot, ob)
+        w = min(top - bot, ot - ob)
+        return ov >= -0.1 * w and (ov <= 0 or ov >= self.cfg["ovPct"] / 100.0 * w)
+
+    def f_dupOf(self, d, top, bot, exSlot):
+        hit = any(i != exSlot and self.f_ovl(self.act[i], d, top, bot) for i in range(24))
+        return hit or any(self.f_ovl(o, d, top, bot) for o in self.pool)
+
+    def f_dupPool(self, d, top, bot):
+        return any(self.f_ovl(o, d, top, bot) for o in self.pool)
+
+    def f_qual(self, s: Box):
+        lg = self.legs[s.lvl]
+        pul, puh, pdh, pdl = lg.pUpL, lg.pUpH, lg.pDnH, lg.pDnL
+        top, bot = s.top, s.bot
+        if s.dir == 1:
+            return (puh is not None and pul is not None and puh > pul and puh - (puh - pul) >= bot
+                    and puh - 1.272 * (puh - pul) <= top)
+        return (pdh is not None and pdl is not None and pdh > pdl and pdl + (pdh - pdl) <= top
+                and pdl + 1.272 * (pdh - pdl) >= bot)
+
+    # ---- confirmed boxes ----
+    def f_spawn(self, lvl, d, H, L, fast, ext):
+        c = self.cfg
+        if not (lvl > 0 or c["showSmall"]):
+            return
+        n = self.f_make(d, lvl, H, L, fast, ext)
+        if n is not None:
+            n.qual = self.f_qual(n)
+            if c["trimBox"] and not fast and n.qual:
+                n.z1 = n.z2 + d * 0.1 * abs(n.z1 - n.z2)
+        slot = lvl + 4 if fast else lvl
+        p, q = self.act[slot + 8], self.act[slot + 16]
+        dupP = p is not None and p.dir == d and p.H == H and p.L == L
+        dupQ = q is not None and q.dir == d and q.H == H and q.L == L
+        dup = dupP or dupQ
+        if dupP and not p.done:
+            p.prov = False
+            self.pool.append(p)
+            self.act[slot + 8] = None
+        if dupQ and not q.done:
+            q.prov = False
+            self.pool.append(q)
+            self.act[slot + 16] = None
+        inPool = any(o.dir == d and o.H == H and o.L == L and o.fast == fast for o in self.pool)
+        ovl = False
+        if n is not None:
+            ovl = (self.f_dupPool(d, n.top, n.bot) if c["ovlPoolOnly"] else self.f_dupOf(d, n.top, n.bot, -1))
+        if n is not None and not dup and not inPool and not ovl:
+            cnt = sum(1 for o in self.pool if not o.done and o.lvl == lvl and o.fast == fast)
+            if cnt >= c["maxKeep"]:
+                for o in self.pool:
+                    if not o.done and o.lvl == lvl and o.fast == fast and o.fills == 0:
+                        o.done = True
+                        break
+            n.stars = min(self.f_stars(n), 3)
+            self.f_draw(n)
+            self.pool.append(n)
+            return n
+        return None
+
+    def f_onLeg(self, lvl, nl, H, L, Hb, Lb, rawH, rawL):
+        c = self.cfg
+        if nl == 0:
+            return
+        merged = (L != rawL) if nl == 1 else (H != rawH)
+        if merged:
+            for o in self.pool:
+                if not o.done and o.fills == 0 and o.lvl == lvl and o.dir == nl and (o.L == L if nl == 1 else o.H == H):
+                    o.done = True
+        self.pivots.append(H if nl == 1 else L)
+        if len(self.pivots) > 40:
+            self.pivots.pop(0)
+        if c["useDeep"]:
+            raise NotImplementedError("useDeep not ported")
+        for fast in ((False, True) if c["showFast"] else (False,)):
+            b = self.f_spawn(lvl, nl, H, L, fast, False)
+            if b is not None:
+                b.Hb, b.Lb = Hb, Lb
+
+    # ---- hypothesis 1 (ext) ----
+    def piv(self, n):
+        i = self.bi
+        if i < 2 * n:
+            return None, None
+        c, hs, ls = i - n, self.hs, self.ls
+        ph = hs[c] if all(hs[c] > hs[j] for j in range(c - n, c)) and all(hs[c] >= hs[j] for j in range(c + 1, i + 1)) else None
+        pl = ls[c] if all(ls[c] < ls[j] for j in range(c - n, c)) and all(ls[c] <= ls[j] for j in range(c + 1, i + 1)) else None
+        return ph, pl
+
+    def f_early(self):
+        c = self.cfg
+        if c["regen"]:
+            n = c["regenPiv"]
+            ph, pl = self.piv(n)
+            cb = self.bi - n
+            for b in self.pool:
+                if b.done or (c["regen"] == 1 and b.fills > 0):
+                    continue
+                hit = (b.dir == 1 and ph is not None and b.Hb is not None and cb > b.Hb) or \
+                      (b.dir == -1 and pl is not None and b.Lb is not None and cb > b.Lb)
+                if hit:
+                    if c["onePos"] and self.posSt[0] == b.drawId:
+                        self.posSt = [0, self.bi]
+                    b.fills, b.avg, b.tp1Hit, b.sl, b.armed = 0, None, False, b.sl0, False
+                    b.fillBar = b.fillT = None
+                    b.born = self.ts[cb] if c["regenEdge"] else self.t
+        n = c["earlyPiv"]
+        if not n or not c["useZigzag"]:
+            return
+        ph, pl = self.piv(n)
+        cb = self.bi - n
+        lvls = (1, 2, 3) if c["useXL"] else (1, 2)
+        for lvl in lvls:
+            lg = self.legs[lvl]
+            if ph is not None and lg.zzDir == 1 and lg.zzHb == cb and lg.lastL is not None:
+                for fast in ((False, True) if c["showFast"] else (False,)):
+                    b = self.f_spawn(lvl, 1, lg.zzH, lg.lastL, fast, False)
+                    if b is not None:
+                        b.Hb, b.Lb = cb, lg.lastLb
+            if pl is not None and lg.zzDir == -1 and lg.zzLb == cb and lg.lastH is not None:
+                for fast in ((False, True) if c["showFast"] else (False,)):
+                    b = self.f_spawn(lvl, -1, lg.lastH, lg.zzL, fast, False)
+                    if b is not None:
+                        b.Hb, b.Lb = lg.lastHb, cb
+
+    def f_revive(self):
+        n = self.cfg["revivePiv"]
+        ph, pl = self.piv(n)
+        cb = self.bi - n
+        keep = []
+        for b in self.killed:
+            if (self.low < b.L) if b.dir == 1 else (self.high > b.H):
+                continue  # wave end broken: gone for good
+            hit = (b.dir == 1 and ph is not None and ph > b.top and cb > b.endBi) or \
+                  (b.dir == -1 and pl is not None and pl < b.bot and cb > b.endBi)
+            if not hit:
+                keep.append(b)
+                continue
+            n2 = self.f_make(b.dir, b.lvl, b.H, b.L, b.fast, False)
+            if n2 is None or any(o.dir == b.dir and o.H == b.H and o.L == b.L and o.fast == b.fast and not o.done
+                                 for o in self.pool):
+                continue
+            n2.qual = self.f_qual(n2)
+            n2.Hb, n2.Lb = b.Hb, b.Lb
+            n2.stars = min(self.f_stars(n2), 3)
+            self.f_draw(n2)
+            self.pool.append(n2)
+        self.killed = keep
+
+    # ---- provisional boxes ----
+    def f_provSpawn(self, lvl, d, H, L, fast, base, isRange=False):
+        cslot = lvl + 4 if fast else lvl
+        slot = cslot + base
+        old = self.act[slot]
+        sameConf = any(o.dir == d and o.H == H and o.L == L and o.fast == fast for o in self.pool)
+        oldLive = old is not None and not old.done
+        oldSame = old is not None and old.dir == d and old.H == H and old.L == L
+        oldFilled = oldLive and old.fills > 0
+        if sameConf:
+            if oldLive and not oldFilled:
+                old.done = True
+        elif not oldFilled and not oldSame:
+            n = self.f_make(d, lvl, H, L, fast, False)
+            if n is not None:
+                n.qual = isRange or self.f_qual(n)
+                if self.cfg["trimBox"] and not fast and n.qual:
+                    n.z1 = n.z2 + d * 0.1 * abs(n.z1 - n.z2)
+            if n is not None and self.f_dupOf(d, n.top, n.bot, slot):
+                if oldLive:
+                    old.done = True
+                self.act[slot] = None
+            elif n is not None:
+                if oldLive:
+                    old.done = True
+                n.prov = True
+                n.stars = min(self.f_stars(n), 3)
+                self.f_draw(n)
+                self.act[slot] = n
+
+    def f_prov(self, lvl):
+        c = self.cfg
+        lg = self.legs[lvl]
+        if not (c["showProv"] and (lvl > 0 or c["showSmall"]) and lg.lastHb is not None and lg.lastLb is not None):
+            return
+        if c["useSplitHL"] or c["useMerge"]:
+            raise NotImplementedError("useSplitHL/useMerge in f_prov not ported")
+        d = 1 if lg.lastLb > lg.lastHb else -1
+        H = lg.runMax if d == 1 else lg.lastH
+        L = lg.lastL if d == 1 else lg.runMin
+        if H is not None and L is not None:
+            self.f_provSpawn(lvl, d, H, L, False, 8)
+            if c["showFast"]:
+                self.f_provSpawn(lvl, d, H, L, True, 8)
+        H2 = lg.runMax if d == 1 else lg.aMax
+        L2 = lg.aMin if d == 1 else lg.runMin
+        if H2 is not None and L2 is not None and (H2 - L2) / L2 >= c["minLeg"] / 100:
+            self.f_provSpawn(lvl, -d, H2, L2, False, 16)
+            if c["showFast"]:
+                self.f_provSpawn(lvl, -d, H2, L2, True, 16)
+
+    def f_range(self):
+        c = self.cfg
+        n = c["rangeLen"]
+        if c["rangeAuto"]:
+            n = max(50, pround(n * 15.0 / self.tfMin))
+            if n > 2900:  # Pine max_bars_back 3000: too long on this TF -> no range box
+                return
+        if not (c["useRange"] and self.bi >= n):
+            return
+        hs, ls = self.hs[-n:], self.ls[-n:]
+        rgH, rgL = max(hs), min(ls)
+        # ta.highestbars/lowestbars: offset (<=0) of the extreme; ties -> most recent bar
+        rgHb = -(n - 1 - max(j for j, v in enumerate(hs) if v == rgH))
+        rgLb = -(n - 1 - max(j for j, v in enumerate(ls) if v == rgL))
+        d = -1 if rgLb > rgHb else 1
+        self.f_provSpawn(3, d, rgH, rgL, False, 8, True)
+        for k in (11, 15):
+            o = self.act[k]
+            if o is not None:
+                o.prov = False
+
+    # ---- fills / exits ----
+    def f_step(self, s: Box | None):
+        if s is None or s.done:
+            return
+        c = self.cfg
+        high, low = self.high, self.low
+        if s.fast and not s.broke and (high > s.H if s.dir == -1 else low < s.L):
+            s.broke = True
+        e1, e2, e3 = s.z1, s.mid, s.z2
+        if c["tp2Auto"] and not s.prov:
+            lg = self.legs[s.lvl]
+            curH, curL = lg.legH, lg.legL
+            if curH is not None and curL is not None:
+                legEnd2 = curH if s.dir == 1 else curL
+                anchor2 = s.z2 if s.fast else (curL if s.dir == 1 else curH)
+                useMid2 = c["tpMode"] == "박스중간" or (c["tpMode"] == "자동" and self.tfMin < 15)
+                base02 = s.mid if useMid2 else anchor2
+                ntp1 = base02 + c["tp1Ratio"] * (legEnd2 - base02)
+                ntp2 = (base02 + c["tp2Ratio"] * (legEnd2 - base02)) * (1 - s.dir * ((c["tpFrontS"] if useMid2 else c["tpFront"]) / 100))
+                if not s.tp1Hit and ntp1 != s.tp1 and (ntp1 > s.z1 if s.dir == 1 else ntp1 < s.z1):
+                    s.tp1 = ntp1
+                if ntp2 != s.tp2 and (ntp2 > s.z1 if s.dir == 1 else ntp2 < s.z1):
+                    s.tp2 = ntp2
+        before = s.fills
+        allowed = (not c["onePos"]) or s.fills > 0 or (self.posSt[0] == 0 and self.bi > self.posSt[1])
+        canFill = allowed and ((not c["useArm"]) or s.armed or s.fills > 0)
+        if canFill:
+            if s.dir == 1:
+                if s.fills < 1 and low <= e1: s.fills = 1
+                if s.fills < 2 and low <= e2: s.fills = 2
+                if s.fills < 3 and low <= e3: s.fills = 3
+            else:
+                if s.fills < 1 and high >= e1: s.fills = 1
+                if s.fills < 2 and high >= e2: s.fills = 2
+                if s.fills < 3 and high >= e3: s.fills = 3
+        armLv = e1 + s.dir * c["armK"] * (s.H - s.L)
+        if allowed and not s.armed and (low > armLv if s.dir == 1 else high < armLv):
+            s.armed = True
+        if s.fills != before:
+            s.avg = e1 if s.fills == 1 else (e1 + e2) / 2 if s.fills == 2 else (e1 + e2 + e3) / 3
+            if before == 0:
+                s.fillT = self.t
+            if c["onePos"] and before == 0:
+                self.posSt[0] = s.drawId
+        endTxt = ""
+        side = "롱" if s.dir == 1 else "숏"
+        if s.fills > 0:
+            stopHit = low <= s.sl if s.dir == 1 else high >= s.sl
+            tp2Hit = high >= s.tp2 if s.dir == 1 else low <= s.tp2
+            tp1Hit = high >= s.tp1 if s.dir == 1 else low <= s.tp1
+            if stopHit:
+                endTxt = side + (" 종료: 평단(본절) 종료" if s.tp1Hit else " 종료: 손절")
+            elif tp2Hit:
+                endTxt = side + " 종료: TP2 익절 완료"
+            elif tp1Hit and not s.tp1Hit:
+                s.tp1Hit = True
+                s.sl = s.avg
+        else:
+            if (high > s.H if s.dir == 1 else low < s.L):
+                endTxt = "미체결 · 파동 갱신"
+            elif c["killThru"] and (c["killThru"] == 2 or not s.armed) and (low <= e3 if s.dir == 1 else high >= e3):
+                endTxt = "미체결 · 박스 통과"
+        if endTxt:
+            s.done = True
+            s.endT, s.endTxt = self.t, endTxt
+            s.endBi = self.bi
+            if endTxt == "미체결 · 박스 통과" and c["revivePiv"]:
+                self.killed.append(s)
+            if s.fills > 0:
+                self.ended.append(s)
+            if c["onePos"] and self.posSt[0] == s.drawId:
+                self.posSt = [0, self.bi]
+        else:
+            if s.fills > 0 and s.fillBar is None:
+                s.fillBar = self.bi
+
+    # ---- main bar step ----
+    def step(self, t, o, h, l, cl):
+        c = self.cfg
+        self.bi += 1
+        self.t, self.open, self.high, self.low, self.close = t, o, h, l, cl
+        self.ts.append(t); self.hs.append(h); self.ls.append(l); self.cs.append(cl)
+        for lg in self.legs:
+            lg.step()
+        S, M, Lg, X = self.legs
+        self.f_onLeg(0, S.newLeg, S.legH, S.legL, S.lastHb, S.lastLb, S.lastH, S.lastL)
+        self.f_onLeg(1, M.newLeg, M.legH, M.legL, M.lastHb, M.lastLb, M.lastH, M.lastL)
+        if c["useSplitHL"]:
+            if Lg.newLeg == -1:
+                self.f_onLeg(2, -1, M.legH, Lg.legL, M.lastHb, Lg.lastLb, M.lastH, Lg.lastL)
+            if Lg.newLeg == 1:
+                self.f_onLeg(2, 1, Lg.legH, M.legL, Lg.lastHb, M.lastLb, Lg.lastH, M.lastL)
+        else:
+            self.f_onLeg(2, Lg.newLeg, Lg.legH, Lg.legL, Lg.lastHb, Lg.lastLb, Lg.lastH, Lg.lastL)
+        if c["useXL"]:
+            self.f_onLeg(3, X.newLeg, X.legH, X.legL, X.lastHb, X.lastLb, X.lastH, X.lastL)
+        if c["earlyPiv"] or c["regen"]:
+            self.f_early()
+        if c["revivePiv"] and self.killed:
+            self.f_revive()
+        self.f_range()
+        for lv in (0, 1, 2):
+            self.f_prov(lv)
+        if c["useXL"]:
+            self.f_prov(3)
+        for i in range(24):
+            self.f_step(self.act[i])
+        for b in list(self.pool):  # Pine `for o in pool` iterates a snapshot of size at loop start
+            self.f_step(b)
+        self.pool = [b for b in self.pool if not b.done]
+        if c["onePos"] and self.posSt[0] != 0:
+            alive = any(o is not None and not o.done and o.drawId == self.posSt[0] for o in self.act)
+            alive = alive or any(not o.done and o.drawId == self.posSt[0] for o in self.pool)
+            if not alive:
+                self.posSt = [0, self.bi]
+
+    # ---- display pick ----
+    def live(self):
+        nov = not self.cfg["needOvl"]
+        lv = [o for o in self.act if o is not None and not o.done and (o.fills > 0 or nov or o.qual)]
+        lv += [o for o in self.pool if not o.done and (o.fills > 0 or nov or o.qual)]
+        return lv
+
+    def f_pick(self):
+        c = self.cfg
+        lv = self.live()
+        snap, snapM = [None, None], [0, 0]
+        self.shown = []
+        posS, posIdx = None, -1
+        for i, o in enumerate(lv):
+            if o.fills > 0 and (posS is None or nz(o.fillBar, -1) >= nz(posS.fillBar, -1)):
+                posS, posIdx = o, i
+        for i, o in enumerate(lv):
+            my = abs(self.close - (o.z1 + o.z2) / 2)
+            rank = sum(1 for o2 in lv if o2.dir == o.dir and o2.fills == 0 and abs(self.close - (o2.z1 + o2.z2) / 2) < my)
+            if posS is None:
+                mode = 1 if rank < c["maxShow"] else 0
+            elif o.fills > 0:
+                mode = 1 if i == posIdx else 0
+            else:
+                mode = 2 if c["showRef"] and rank < c["maxShow"] else 0
+            if mode > 0:
+                self.shown.append((o, mode))
+                si = 0 if o.dir == 1 else 1
+                if snap[si] is None or (mode == 1 and snapM[si] == 2):
+                    snap[si], snapM[si] = o, mode
+        return snap, snapM, lv
+
+    def text_flags(self, s: Box, mode):
+        """Key phrases of f_text, as shown (mode 2 => ref)."""
+        ref = mode == 2
+        light = (s.fast and s.broke) or s.stars == 0
+        cau = s.caution or ref or s.lossPct() < self.cfg["cautionPct"]
+        return dict(light=bool(light), hurried=bool(s.fast and s.broke), caution=bool(cau),
+                    starTxt=s.stars if (s.qual and s.stars > 0) else 0)
+
+    def snapshot(self):
+        snap, snapM, lv = self.f_pick()
+        out = {}
+        for si, name in ((0, "long"), (1, "short")):
+            o = snap[si]
+            if o is None:
+                out[name] = None
+                continue
+            out[name] = dict(top=o.top, bot=o.bot, sl=o.sl0, fills=o.fills, mode=snapM[si], kind=o.kind,
+                             H=o.H, L=o.L, lossPct=o.lossPct(), rr=o.rr, stars=o.stars, born=o.born,
+                             fillT=o.fillT, **self.text_flags(o, snapM[si]))
+        out["shown"] = [dict(dir=o.dir, top=o.top, bot=o.bot, sl=o.sl0, fills=o.fills, mode=m, kind=o.kind,
+                             H=o.H, L=o.L, lossPct=o.lossPct(), rr=o.rr, born=o.born, fillT=o.fillT,
+                             **self.text_flags(o, m)) for o, m in self.shown]
+        out["live"] = [dict(dir=o.dir, kind=o.kind, H=o.H, L=o.L, top=o.top, bot=o.bot, fills=o.fills,
+                            born=o.born, fillT=o.fillT, drawId=o.drawId) for o in lv]
+        last = self.ended[-1] if self.ended else None
+        out["lastEnd"] = None if last is None else dict(txt=last.endTxt, endT=last.endT, H=last.H, L=last.L,
+                                                        dir=last.dir, kind=last.kind)
+        return out
+
+
+# ---------------- data / runners ----------------
+_cache: dict = {}
+TF_MIN = {"1": 1, "5": 5, "15": 15, "30": 30, "60": 60, "1s": 1 / 60, "15s": 0.25, "30s": 0.5}
+TF_FILE = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "1s": "1s", "15s": "15s", "30s": "30s"}
+
+
+def load(tf: str, sym: str = "BTCUSDT"):
+    key = (str(tf), sym)
+    if key not in _cache:
+        with open(os.path.join(DATA, f"{sym}_{TF_FILE[str(tf)]}.csv")) as f:
+            _cache[key] = [(int(r["t"]), float(r["o"]), float(r["h"]), float(r["l"]), float(r["c"]))
+                           for r in csv.DictReader(f)]
+    return _cache[key]
+
+
+def ms(s: str) -> int:
+    s = s.rstrip("Z")
+    return int(datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def iso(t):
+    return None if t is None else datetime.fromtimestamp(t / 1000, timezone.utc).strftime("%m-%d %H:%MZ")
+
+
+def run_full(cfg, tf, T, start=None):
+    """Server-style: process bars up to and including the bar starting at T (full bar)."""
+    tf = str(tf)
+    sim = Sim(cfg, TF_MIN[tf])
+    for b in load(tf):
+        if start is not None and b[0] < start:
+            continue
+        if b[0] > T:
+            break
+        sim.step(*b)
+    return sim
+
+
+def run_screen(cfg, tf, screen_t, start=None):
+    """Broadcast-style: state at screen time. Bars before the current one are full;
+    the current bar is built from 1m bars that completed before screen_t (Pine
+    realtime recalculation of the open bar). The minute containing screen_t is excluded."""
+    tf = str(tf)
+    ms_tf = TF_MIN[tf] * 60_000
+    cur = screen_t - screen_t % ms_tf
+    sim = Sim(cfg, TF_MIN[tf])
+    for b in load(tf):
+        if start is not None and b[0] < start:
+            continue
+        if b[0] >= cur:
+            break
+        sim.step(*b)
+    ones = [b for b in load("1") if cur <= b[0] and b[0] + 60_000 <= screen_t]
+    if ones:
+        o, h, l, c = ones[0][1], max(b[2] for b in ones), min(b[3] for b in ones), ones[-1][4]
+    else:  # no completed minute yet: open-only bar
+        nxt = next(b for b in load("1") if b[0] >= cur)
+        o = h = l = c = nxt[1]
+    sim.step(cur, o, h, l, c)
+    return sim

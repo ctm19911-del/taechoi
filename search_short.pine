@@ -1,0 +1,196 @@
+//@version=6
+indicator("short TP2 search", overlay=true, max_bars_back=3000)
+pl = input.int(3, "pivot len")
+w0 = input.int(0, "window from ms")
+w1 = input.int(0, "window to ms")
+dirIn = input.int(-1, "dir -1 short, 1 long")
+endKind = input.int(2, "end kind 2=TP2, 1=breakeven, 3=stop")
+minR = input.float(0.3, "min wave %") / 100
+useMid = input.bool(false, "TP base = box mid (under 15m)")
+
+var float[] phP = array.new_float()
+var int[] phB = array.new_int()
+var float[] plP = array.new_float()
+var int[] plB = array.new_int()
+ph = ta.pivothigh(high, pl, pl)
+pv = ta.pivotlow(low, pl, pl)
+if not na(ph)
+    phP.push(ph)
+    phB.push(bar_index - pl)
+    if phP.size() > 30
+        phP.shift()
+        phB.shift()
+if not na(pv)
+    plP.push(pv)
+    plB.push(bar_index - pl)
+    if plP.size() > 30
+        plP.shift()
+        plB.shift()
+
+// candidate arrays: H, L, fast, z1, z2, mid, sl, tp1, tp2, fills, avg, tp1hit, alive, created, fillT, endT, endK
+var float[] cH = array.new_float()
+var float[] cL = array.new_float()
+var int[] cF = array.new_int()
+var float[] cZ1 = array.new_float()
+var float[] cZ2 = array.new_float()
+var float[] cSL = array.new_float()
+var float[] cT1 = array.new_float()
+var float[] cT2 = array.new_float()
+var int[] cFill = array.new_int()
+var float[] cAvg = array.new_float()
+var bool[] cHit = array.new_bool()
+var int[] cCr = array.new_int()
+var int[] cFT = array.new_int()
+
+f_add(float H, float L, int fast) =>
+    float R = H - L
+    int d = dirIn
+    float z1 = 0.
+    float z2 = 0.
+    float sl = 0.
+    float anchor = 0.
+    if d == -1
+        z1 := fast == 1 ? L + 1.13 * R : L + 0.786 * R
+        z2 := fast == 1 ? L + 1.27 * R : L + 0.886 * R
+        sl := z2 + 0.005 * R
+        sl := fast == 1 ? z2 + 0.005 * R : H + 0.005 * R
+        anchor := fast == 1 ? z2 : H
+    else
+        z1 := fast == 1 ? H - 1.13 * R : H - 0.786 * R
+        z2 := fast == 1 ? H - 1.27 * R : H - 0.886 * R
+        sl := fast == 1 ? z2 - 0.005 * R : L - 0.005 * R
+        anchor := fast == 1 ? z2 : L
+    float mid = (z1 + z2) / 2
+    float legEnd = d == 1 ? H : L
+    float b0 = useMid ? mid : anchor
+    float t1 = b0 + 0.53 * (legEnd - b0)
+    float t2 = (b0 + 1.13 * (legEnd - b0)) * (1 - d * (useMid ? 0.0001 : 0.0004))
+    cH.push(H)
+    cL.push(L)
+    cF.push(fast)
+    cZ1.push(z1)
+    cZ2.push(z2)
+    cSL.push(sl)
+    cT1.push(t1)
+    cT2.push(t2)
+    cFill.push(0)
+    cAvg.push(na)
+    cHit.push(false)
+    cCr.push(time)
+    cFT.push(0)
+
+// new candidates when a pivot of the leg-end type confirms
+bool newEnd = dirIn == -1 ? not na(pv) : not na(ph)
+if newEnd
+    int eb = bar_index - pl
+    float ep = dirIn == -1 ? pv : ph
+    int n = dirIn == -1 ? phP.size() : plP.size()
+    if n > 0
+        for k = n - 1 to math.max(0, n - 10)
+            int sb = dirIn == -1 ? phB.get(k) : plB.get(k)
+            float sp = dirIn == -1 ? phP.get(k) : plP.get(k)
+            if sb < eb and bar_index - sb < 2500
+                // validity: start is extreme of [sb..eb], end is extreme too
+                bool ok = true
+                for j = bar_index - eb to bar_index - sb
+                    if high[j] > (dirIn == -1 ? sp : ep) or low[j] < (dirIn == -1 ? ep : sp)
+                        ok := false
+                float H = dirIn == -1 ? sp : ep
+                float L = dirIn == -1 ? ep : sp
+                if ok and (H - L) / L >= minR
+                    f_add(H, L, 0)
+                    f_add(H, L, 1)
+
+var float[] out = array.new_float(16, na)
+var int nMatch = 0
+int sz = cH.size()
+if sz > 0
+    for i = sz - 1 to 0
+        bool kill = false
+        int fl = cFill.get(i)
+        float z1 = cZ1.get(i)
+        float z2 = cZ2.get(i)
+        float mid = (z1 + z2) / 2
+        int d = dirIn
+        if cCr.get(i) < time
+            if fl == 0 and (d == -1 ? low < cL.get(i) : high > cH.get(i))
+                kill := true
+            else
+                int nf = fl
+                if d == -1
+                    nf := high >= z2 ? 3 : high >= mid ? math.max(nf, 2) : high >= z1 ? math.max(nf, 1) : nf
+                else
+                    nf := low <= z2 ? 3 : low <= mid ? math.max(nf, 2) : low <= z1 ? math.max(nf, 1) : nf
+                nf := math.max(nf, fl)
+                if nf != fl
+                    cFill.set(i, nf)
+                    cAvg.set(i, nf == 1 ? z1 : nf == 2 ? (z1 + mid) / 2 : (z1 + mid + z2) / 3)
+                    if fl == 0
+                        cFT.set(i, time)
+                if nf > 0
+                    bool stopH = d == -1 ? high >= cSL.get(i) : low <= cSL.get(i)
+                    bool t2H = d == -1 ? low <= cT2.get(i) : high >= cT2.get(i)
+                    bool t1H = d == -1 ? low <= cT1.get(i) : high >= cT1.get(i)
+                    int ek = 0
+                    if stopH
+                        ek := cHit.get(i) ? 1 : 3
+                    else if t2H
+                        ek := 2
+                    else if t1H and not cHit.get(i)
+                        cHit.set(i, true)
+                        cSL.set(i, cAvg.get(i))
+                    if ek != 0
+                        if ek == endKind and time >= w0 and time <= w1
+                            nMatch += 1
+                            if nMatch <= 4
+                                int o = (nMatch - 1) * 4
+                                out.set(o, cH.get(i))
+                                out.set(o + 1, cL.get(i))
+                                out.set(o + 2, cF.get(i) * 1e13 + cFT.get(i))
+                                out.set(o + 3, time)
+                        kill := true
+        if kill
+            cH.remove(i)
+            cL.remove(i)
+            cF.remove(i)
+            cZ1.remove(i)
+            cZ2.remove(i)
+            cSL.remove(i)
+            cT1.remove(i)
+            cT2.remove(i)
+            cFill.remove(i)
+            cAvg.remove(i)
+            cHit.remove(i)
+            cCr.remove(i)
+            cFT.remove(i)
+    while cH.size() > 400
+        cH.shift()
+        cL.shift()
+        cF.shift()
+        cZ1.shift()
+        cZ2.shift()
+        cSL.shift()
+        cT1.shift()
+        cT2.shift()
+        cFill.shift()
+        cAvg.shift()
+        cHit.shift()
+        cCr.shift()
+        cFT.shift()
+plot(nMatch, "matches")
+plot(out.get(0), "m1 H")
+plot(out.get(1), "m1 L")
+plot(out.get(2), "m1 fast*1e13+fillT")
+plot(out.get(3), "m1 endT")
+plot(out.get(4), "m2 H")
+plot(out.get(5), "m2 L")
+plot(out.get(6), "m2 fast+fillT")
+plot(out.get(7), "m2 endT")
+plot(out.get(8), "m3 H")
+plot(out.get(9), "m3 L")
+plot(out.get(10), "m3 fast+fillT")
+plot(out.get(11), "m3 endT")
+plot(out.get(12), "m4 H")
+plot(out.get(13), "m4 L")
+plot(out.get(14), "m4 fast+fillT")
+plot(out.get(15), "m4 endT")
