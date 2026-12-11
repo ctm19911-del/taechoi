@@ -40,6 +40,12 @@ DEFAULTS = dict(
     # ext: killThru — an unfilled box whose far edge (z2) is traded through is removed.
     # 1 = only if not armed, 2 = any unfilled box.
     killThru=0,
+    # ext: killFree — killThru only while the box could fill (onePos slot free); a box blocked by an open position survives
+    killFree=False,
+    # ext: ovlNoFill — a filled (position) box does not block a new box by overlap
+    ovlNoFill=False,
+    # ext: ovlMin>0 — new box is blocked only if overlap >= ovlMin x narrower width (default rule: any touch within -10%)
+    ovlMin=0.0,
     # ext: revivePiv>0 — a box removed by killThru comes back (new instance, fills 0, unarmed)
     # when a left/right-N pivot confirms beyond the box start line (swing high above top for
     # longs, swing low below bottom for shorts), unless price broke the wave end (L/H) meanwhile.
@@ -334,9 +340,13 @@ class Sim:
     def f_ovl(self, o, d, top, bot):
         if o is None or o.done or o.dir != d:
             return False
+        if self.cfg["ovlNoFill"] and o.fills > 0:
+            return False
         ot, ob = o.top, o.bot
         ov = min(top, ot) - max(bot, ob)
         w = min(top - bot, ot - ob)
+        if self.cfg["ovlMin"] > 0:
+            return ov >= self.cfg["ovlMin"] * w
         return ov >= -0.1 * w and (ov <= 0 or ov >= self.cfg["ovPct"] / 100.0 * w)
 
     def f_dupOf(self, d, top, bot, exSlot):
@@ -617,7 +627,7 @@ class Sim:
         else:
             if (high > s.H if s.dir == 1 else low < s.L):
                 endTxt = "미체결 · 파동 갱신"
-            elif c["killThru"] and (c["killThru"] == 2 or not s.armed) and (low <= e3 if s.dir == 1 else high >= e3):
+            elif c["killThru"] and (c["killThru"] == 2 or not s.armed) and (allowed or not c["killFree"]) and (low <= e3 if s.dir == 1 else high >= e3):
                 endTxt = "미체결 · 박스 통과"
         if endTxt:
             s.done = True
