@@ -1,4 +1,4 @@
-"""Build 1s bars from Binance USDT-M aggTrades (data.binance.vision), then 15s/30s bars.
+"""Build 1s bars from Binance USDT-M aggTrades (data.binance.vision), then 10s/15s/30s bars.
 Usage: python3 fetch_sec.py SYMBOL DAY [DAY...]  -> data/{SYMBOL}_1s.csv, _15s.csv, _30s.csv"""
 import csv, io, os, sys, urllib.request, zipfile
 
@@ -47,5 +47,6 @@ if __name__ == "__main__":
     for d in days:
         rows += day(sym, d)
     save(sym, rows, "1s")
+    save(sym, agg(rows, 10_000), "10s")
     save(sym, agg(rows, 15_000), "15s")
     save(sym, agg(rows, 30_000), "30s")

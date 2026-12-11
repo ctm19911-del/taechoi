@@ -44,6 +44,9 @@ DEFAULTS = dict(
     killFree=0,  # 1: only while slot free; 2: not if price first entered the box while blocked by a position; 3: only if the box is crossed within one bar from outside (prev close beyond z1)
     # ext: ovlNoFill — a filled (position) box does not block a new box by overlap
     ovlNoFill=False,
+    # ext: reTouch — after the first fill, each new entry into the box from outside (a whole bar beyond z1 in between) adds one fill
+    reAway=0.0,  # reTouch: the leaving bar must also reach reAway x R beyond z1
+    reTouch=0,  # 1: always; 2: only before TP1
     # ext: ovlMin>0 — new box is blocked only if overlap >= ovlMin x narrower width (default rule: any touch within -10%)
     ovlMin=0.0,
     # ext: revivePiv>0 — a box removed by killThru comes back (new instance, fills 0, unarmed)
@@ -100,6 +103,7 @@ class Box:
     qual: bool = True
     armed: bool = False
     touched: bool = False
+    rearm: bool = False
     touchBlocked: bool = False
     # bookkeeping (not in Pine)
     born: int = 0          # creation bar time (ms) = box left edge
@@ -610,6 +614,13 @@ class Sim:
         if not s.touched and (low <= e1 if s.dir == 1 else high >= e1):
             s.touched = True
             s.touchBlocked = not allowed
+        if c["reTouch"] and canFill and 0 < before < 3 and not (c["reTouch"] == 2 and s.tp1Hit):
+            # ext: re-entry after leaving the box (whole bar beyond z1) counts as the next fill
+            if s.rearm and (low <= e1 if s.dir == 1 else high >= e1):
+                s.fills = max(s.fills, before + 1)
+                s.rearm = False
+            elif (low > e1 if s.dir == 1 else high < e1) and (high >= e1 + c["reAway"] * (s.H - s.L) if s.dir == 1 else low <= e1 - c["reAway"] * (s.H - s.L)):
+                s.rearm = True
         armLv = e1 + s.dir * c["armK"] * (s.H - s.L)
         if allowed and not s.armed and (low > armLv if s.dir == 1 else high < armLv):
             s.armed = True
@@ -755,8 +766,8 @@ class Sim:
 
 # ---------------- data / runners ----------------
 _cache: dict = {}
-TF_MIN = {"1": 1, "5": 5, "15": 15, "30": 30, "60": 60, "1s": 1 / 60, "15s": 0.25, "30s": 0.5}
-TF_FILE = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "1s": "1s", "15s": "15s", "30s": "30s"}
+TF_MIN = {"1": 1, "5": 5, "15": 15, "30": 30, "60": 60, "1s": 1 / 60, "10s": 1 / 6, "15s": 0.25, "30s": 0.5}
+TF_FILE = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "1s": "1s", "10s": "10s", "15s": "15s", "30s": "30s"}
 
 
 def load(tf: str, sym: str = "BTCUSDT"):

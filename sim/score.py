@@ -26,7 +26,7 @@ def parse_tf(raw):
 
 def symbol_of(row):
     n = row.get("notes", "")
-    if "SOXL" in n or "Bitget" in n:
+    if "SOXL" in n or "Bitget" in n or "Bybit" in n:
         return None
     return "ETHUSDT" if "ETHUSDT" in n else "BTCUSDT"
 
@@ -63,6 +63,14 @@ def snapshots(cfg, tf, times, start=None, sym="BTCUSDT"):
     return out
 
 
+def px(v):
+    """Price cell -> (value, tolerance). '4710x' (last digit unreadable) -> (47105, TOL + 5)."""
+    v = v.strip()
+    if v.endswith("x"):
+        return float(v[:-1] + "5"), TOL + 5
+    return float(v), TOL
+
+
 def text_flags(txt):
     if not txt or txt.startswith("("):
         return None
@@ -93,14 +101,14 @@ def evaluate(cfg, verbose=False, start=None):
         d = 1 if r["dir"] == "long" else -1
         o = snap[r["dir"]]
         for c in snap["shown"]:  # prefer a shown box of this direction at the sampled price
-            if c["dir"] == d and abs(c["top"] - float(r["top"])) <= TOL:
+            if c["dir"] == d and abs(c["top"] - px(r["top"])[0]) <= px(r["top"])[1]:
                 o = c
                 break
         want_mode = {"main": 1, "ref": 2, "none": 0}[r["shown"]]
         got_mode = o["mode"] if o else 0
         price = fills = False
         if o:
-            price = abs(o["top"] - float(r["top"])) <= TOL and (not r["bottom"] or abs(o["bot"] - float(r["bottom"])) <= TOL)
+            price = abs(o["top"] - px(r["top"])[0]) <= px(r["top"])[1] and (not r["bottom"] or abs(o["bot"] - px(r["bottom"])[0]) <= px(r["bottom"])[1])
             fills = r["fills"] == "" or o["fills"] == int(r["fills"])
         if want_mode == 0:
             price = fills = o is None
