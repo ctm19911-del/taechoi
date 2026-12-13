@@ -79,7 +79,7 @@ DEFAULTS = dict(
     cautionRef=True, cautionFast=False,
     # ext: zzBase — on charts below zzBase minutes, zigzag levels update only at zzBase-bar closes (base-bar high/low); 0 off
     zzBase=0, zzBaseSec=False, zzDevLb=0.0,
-    histFire=0, loadT=0, fireDev=1.5, fireBase=3,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
+    histFire=0, loadT=0, fireDev=1.5, fireBase=3, fireNeedP=0,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
   # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
@@ -694,6 +694,11 @@ class Sim:
             s.fext = ext
             thr = ext * (1 - s.dir * -1 * c["fireDev"] / 100) if False else (ext * (1 - c["fireDev"] / 100) if s.dir == -1 else ext * (1 + c["fireDev"] / 100))
             if (low <= thr if s.dir == -1 else high >= thr):
+                s.fireA = True
+            fireP = e1 + s.dir * abs(e1 - e3) / 3
+            if (low <= fireP if s.dir == -1 else high >= fireP):
+                s.fireB = True
+            if getattr(s, "fireA", False) and (c["fireNeedP"] == 0 or getattr(s, "fireB", False)):
                 s.firePend = True
             fb = c["fireBase"]
             closeNow = self.tfMin >= fb or (self.t + int(round(self.tfMin * 60000))) % int(fb * 60000) == 0
@@ -705,7 +710,8 @@ class Sim:
             if (c["histFire"] == 1 and (high >= fireP if s.dir == 1 else low <= fireP)) or (c["histFire"] >= 2 and s.tp1Hit):
                 s.fills = 3; s.fire = True
         if s.fills != before:
-            s.avg = e1 if s.fills == 1 else (e1 + e2) / 2 if s.fills == 2 else (e1 + e2 + e3) / 3
+            if not (c["histFire"] == 4 and getattr(s, "fire", False) and before > 0):  # 불타기 top-up: displayed 3/3, 평단 kept
+                s.avg = e1 if s.fills == 1 else (e1 + e2) / 2 if s.fills == 2 else (e1 + e2 + e3) / 3
             if s.tp1Hit and c["histFire"] not in (3, 4):  # histFire 3: top-up to 3/3 keeps the SL (평단 at TP1 time)
                 s.sl = s.avg
             if before == 0:
