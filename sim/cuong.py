@@ -94,6 +94,7 @@ DEFAULTS = dict(
     # ext: zzBaseLive — realtime emulation: inside a forming base bar, step base-mode levels on the partial base bar (then roll back);
     # a new leg found intrabar fires its boxes at once (as request.security on an unconfirmed bar would)
     zzBaseLive=False,
+    zzDevMSecK=0.0,  # ext: seconds charts M reversal % = zzDevM × tfMin^k (all tf < 1)
     zzDevMSec=0.0,  # ext: M-level reversal % on seconds charts (<= zzBaseRawTf if set); 0 = zzDevM
     zzBaseRaw=0, zzBaseRawTf=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
@@ -214,6 +215,8 @@ class Leg:
         newLeg = 0
         zzDev = (c["zzDevS"] if L == s.lenS else (c["zzDevMSec"] if (c["zzDevMSec"] and s.tfMin <= c["zzBaseRawTf"] if c["zzBaseRawTf"] else c["zzDevMSec"] and s.tfMin < 1) else c["zzDevM"]) if L == s.lenM
                  else c["zzDevL"] if L == s.lenL else c["zzDevX"]) / 100
+        if c["zzDevMSecK"] and L == s.lenM and s.tfMin < 1:
+            zzDev = c["zzDevM"] * s.tfMin ** c["zzDevMSecK"] / 100
         if c["zzScale"] and s.tfMin > 15 and (not c["zzScaleX"] or L == s.lenX):  # ext: reversal % grows with TF above 15m
             zzDev *= (s.tfMin / 15.0) ** c["zzScale"]
         zz = c["useZigzag"]

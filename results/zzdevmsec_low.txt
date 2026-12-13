@@ -1,0 +1,4 @@
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzDevMSec": 0.45} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '2/16'} 
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzDevMSec": 0.35} {'B': '9/10', 'A': '11/29', 'C': '6/14', 'D': '2/16'}  +[] -['A15', 'A20']
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzDevMSec": 0.3} {'B': '9/10', 'A': '11/29', 'C': '5/14', 'D': '2/16'}  +[] -['A15', 'A20', 'C8']
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzDevMSec": 0.25} {'B': '9/10', 'A': '11/29', 'C': '5/14', 'D': '1/16'}  +[] -['A15', 'A20', 'C8', 'D12']
