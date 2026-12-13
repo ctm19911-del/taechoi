@@ -88,6 +88,9 @@ DEFAULTS = dict(
     # ext: extTier — when a fast box is stopped out (손절), a next box of the same wave is drawn at 1.27R..extK×R
     # (long: H − 1.27R .. H − extK·R, SL = bottom − slBuf%R), unarmed; 0 = off
     extTier=0, extK=1.414,
+    # ext: armClose — arming needs only the close beyond z1 (instead of the whole bar); armPct — arming line is z1 moved
+    # armPct % of price further out (added to armK×R)
+    armClose=False, armPct=0.0,
     histFire=0, loadT=0, fireDev=1.5, fireBase=3, fireNeedP=0,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
   # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
@@ -730,8 +733,9 @@ class Sim:
                 s.rearm = False
             elif (low > e1 if s.dir == 1 else high < e1) and (high >= e1 + c["reAway"] * (s.H - s.L) if s.dir == 1 else low <= e1 - c["reAway"] * (s.H - s.L)):
                 s.rearm = True
-        armLv = e1 + s.dir * c["armK"] * (s.H - s.L)
-        if allowed and not s.armed and (low > armLv if s.dir == 1 else high < armLv):
+        armLv = e1 + s.dir * (c["armK"] * (s.H - s.L) + c["armPct"] / 100 * e1)
+        ax, ay = (self.close, self.close) if c["armClose"] else (low, high)
+        if allowed and not s.armed and (ax > armLv if s.dir == 1 else ay < armLv):
             s.armed = True
         if c["histFire"] == 4 and s.fills > 0 and not getattr(s, "fire", False):
             ext = getattr(s, "fext", None)

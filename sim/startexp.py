@@ -6,7 +6,7 @@ import os
 BEST = {**json.loads(os.environ.get("XCFG","{}")), **DEFAULTS, **Z, "onePos": True, "useArm": True, "armK": 0.0, "zzDevL": 1.5, "zzDevX": 2.0,
         "fastTop": 1.13, "killThru": 1, "revivePiv": 2, "useRange": True, "rangeAuto": True, "ovlNoFill": True, "minLegK": 0.3, "sameEndBig": True, "cautionFast": True, "zzBase": 3, "zzDevLb": 2.07, **json.loads(os.environ.get("XCFG","{}"))}
 # EXP: 실험 기준 (BEST + ovlFast + zzDevX 3.0 임시 + 불타기 규칙 histFire 4/fireNeedP 2/fireDev 1.5 — 12-13 EXP에만 채택)
-EXP = {**BEST, "ovlFast": True, "zzDevX": 3.0, "histFire": 4, "fireNeedP": 2, "fireDev": 1.5}
+EXP = {**BEST, "ovlFast": True, "zzDevX": 3.0, "histFire": 4, "fireNeedP": 2, "fireDev": 1.5, "extTier": 1}
 NS = [] if __name__ != "__main__" else [int(x) for x in sys.argv[1].split(",")] if len(sys.argv) > 1 else [500, 1000, 2000, 3000, 5000, 10000, 20000, 0]
 only = sys.argv[2] if len(sys.argv) > 2 else ""
 def judge(r, sim):
