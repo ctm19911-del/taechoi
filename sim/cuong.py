@@ -77,6 +77,8 @@ DEFAULTS = dict(
     sameEndBig=False,
     # ext: '진입 신중' — cautionRef: gray ref boxes always 신중 (Pine), cautionFast: fast boxes always 신중
     cautionRef=True, cautionFast=False,
+    # ext: zzBase — on charts below zzBase minutes, zigzag levels update only at zzBase-bar closes (base-bar high/low); 0 off
+    zzBase=0, zzBaseSec=False, zzDevLb=0.0,  # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
 )
@@ -159,6 +161,7 @@ class Leg:
         self.zzDir = 0
         self.zzH = self.zzHb = self.zzL = self.zzLb = None
         self.pUpL = self.pUpH = self.pDnH = self.pDnL = None
+        self.newLeg, self.legH, self.legL = 0, None, None
         self.eL = self.eLb = self.eH = self.eHb = None  # ext: extreme since last pivot (zzRevExt)
 
     def _pivots(self):
@@ -314,6 +317,7 @@ class Sim:
         self.bi = -1
         self.hs, self.ls, self.cs, self.ts = [], [], [], []
         self._newFast = False
+        self._agB = self._agH = self._agL = None
         self.ended: list[Box] = []  # positions (fills>0) that ended, in order
         self.boxes: list[Box] = []  # every box ever drawn (for tracing)
         self.killed: list[Box] = []  # boxes removed by killThru (revive candidates)
@@ -724,8 +728,26 @@ class Sim:
         self.bi += 1
         self.t, self.open, self.high, self.low, self.close = t, o, h, l, cl
         self.ts.append(t); self.hs.append(h); self.ls.append(l); self.cs.append(cl)
-        for lg in self.legs:
-            lg.step()
+        zb = c["zzBase"]
+        if zb and self.tfMin < zb and (not c["zzBaseSec"] or self.tfMin < 1):  # ext: zigzag updated only at closes of zb-minute base bars (base-bar high/low)
+            bms = int(round(zb * 60000)); tms = int(round(self.tfMin * 60000))
+            if self._agB != t // bms:
+                self._agB, self._agH, self._agL = t // bms, h, l
+            else:
+                self._agH, self._agL = max(self._agH, h), min(self._agL, l)
+            if (t + tms) % bms == 0:
+                mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = mb0 * max(1, int(round(zb / self.tfMin)))
+                if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
+                self.high, self.low = self._agH, self._agL
+                for lg in self.legs:
+                    lg.step()
+                self.high, self.low = h, l; c["zzMinBars"], c["zzDevL"] = mb0, dl0
+            else:
+                for lg in self.legs:
+                    lg.newLeg = 0
+        else:
+            for lg in self.legs:
+                lg.step()
         S, M, Lg, X = self.legs
         self.f_onLeg(0, S.newLeg, S.legH, S.legL, S.lastHb, S.lastLb, S.lastH, S.lastL)
         self.f_onLeg(1, M.newLeg, M.legH, M.legL, M.lastHb, M.lastLb, M.lastH, M.lastL)
