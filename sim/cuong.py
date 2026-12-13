@@ -10,6 +10,7 @@ Settings live in one dict (DEFAULTS = Pine defaults). Extra keys marked "ext" ar
 experiment toggles that do not exist in v95; their default reproduces v95.
 """
 from __future__ import annotations
+import bisect
 
 import copy
 import csv
@@ -81,6 +82,9 @@ DEFAULTS = dict(
     zzBase=0, zzBaseSec=False, zzDevLb=0.0,
     # ext: minLegSec — minimum wave % on seconds charts (tfMin < 1); 0 = use minLeg. zzBaseMb — zzMinBars in base mode, counted in base bars; -1 = zzMinBars
     minLegSec=0.0, zzBaseMb=-1,
+    # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
+    # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
+    tpWave=0,
     histFire=0, loadT=0, fireDev=1.5, fireBase=3, fireNeedP=0,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
   # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
@@ -326,6 +330,8 @@ class Sim:
         self.ended: list[Box] = []  # positions (fills>0) that ended, in order
         self.boxes: list[Box] = []  # every box ever drawn (for tracing)
         self.killed: list[Box] = []  # boxes removed by killThru (revive candidates)
+        self.sPivL: list = []  # S-level confirmed pivots (value, bar index) — for tpWave
+        self.sPivH: list = []
 
     # ---- helpers ----
     def ma52(self):
@@ -655,6 +661,19 @@ class Sim:
         if c["tp2Auto"] and not s.prov and not (s.fast and c["fastTpFix"]):
             lg = self.legs[s.lvl]
             curH, curL = lg.legH, lg.legL
+            if c["tpWave"] and s.fills > 0 and not s.tp1Hit and not (c["tpWave"] == 2 and s.fast):
+                i0 = bisect.bisect_left(self.ts, s.born)
+                seg = self.hs[i0:] if s.dir == -1 else self.ls[i0:]
+                xv = max(seg) if s.dir == -1 else min(seg)
+                xb = i0 + (len(seg) - 1 - seg[::-1].index(xv))
+                piv = self.sPivL if s.dir == -1 else self.sPivH
+                for v, pb in reversed(piv):
+                    if pb >= xb: continue
+                    rest = self.ls[pb + 1:] if s.dir == -1 else self.hs[pb + 1:]
+                    if not rest or (min(rest) >= v if s.dir == -1 else max(rest) <= v):
+                        if s.dir == -1: curL = v
+                        else: curH = v
+                        break
             if curH is not None and curL is not None:
                 legEnd2 = curH if s.dir == 1 else curL
                 anchor2 = s.z2 if s.fast else (curL if s.dir == 1 else curH)
@@ -782,6 +801,9 @@ class Sim:
             for lg in self.legs:
                 lg.step()
         S, M, Lg, X = self.legs
+        if c["tpWave"]:
+            if S.lastLb is not None and (not self.sPivL or self.sPivL[-1][1] != S.lastLb): self.sPivL.append((S.lastL, S.lastLb))
+            if S.lastHb is not None and (not self.sPivH or self.sPivH[-1][1] != S.lastHb): self.sPivH.append((S.lastH, S.lastHb))
         self.f_onLeg(0, S.newLeg, S.legH, S.legL, S.lastHb, S.lastLb, S.lastH, S.lastL)
         self.f_onLeg(1, M.newLeg, M.legH, M.legL, M.lastHb, M.lastLb, M.lastH, M.lastL)
         if c["useSplitHL"]:
