@@ -58,7 +58,7 @@ def run(Li, N, lt):
         res = {s: "?" for s in sids}
     else:
         T = {s: ms(rows[s]["screen_utc"]) for s in sids}
-        snaps = snapshots(CFG, tf, list(T.values()), st, sym)
+        snaps = snapshots({**CFG, "loadT": lt}, tf, list(T.values()), st, sym)
         res = {s: judge(rows[s], snaps[T[s]]) for s in sids}
     _cache[key] = res
     return res
@@ -119,4 +119,4 @@ for (part, h), d in tot.items():
 unm = [s for s in rows if scored(rows[s]) and s not in of]
 say(f"\n로드 시각 미상(전체 히스토리로만 채점, 위 표에서 제외): {' '.join(unm)}")
 os.makedirs("/home/user/cuong/results", exist_ok=True)
-open("/home/user/cuong/results/loadscore.txt", "w").write("\n".join(OUT) + "\n")
+open(os.environ.get("OUTF", "/home/user/cuong/results/loadscore.txt"), "w").write("\n".join(OUT) + "\n")
