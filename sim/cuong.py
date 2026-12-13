@@ -85,6 +85,9 @@ DEFAULTS = dict(
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
     tpWave=0,
+    # ext: extTier — when a fast box is stopped out (손절), a next box of the same wave is drawn at 1.27R..extK×R
+    # (long: H − 1.27R .. H − extK·R, SL = bottom − slBuf%R), unarmed; 0 = off
+    extTier=0, extK=1.414,
     histFire=0, loadT=0, fireDev=1.5, fireBase=3, fireNeedP=0,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
   # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
@@ -650,6 +653,26 @@ class Sim:
                 o.prov = False
 
     # ---- fills / exits ----
+    def f_ext(self, s: Box):
+        c = self.cfg
+        n = self.f_make(s.dir, s.lvl, s.H, s.L, True, False)
+        if n is None:
+            return
+        R, d = s.H - s.L, s.dir
+        n.z1 = (s.H - 1.27 * R) if d == 1 else (s.L + 1.27 * R)
+        n.z2 = (s.H - c["extK"] * R) if d == 1 else (s.L + c["extK"] * R)
+        n.sl = n.sl0 = n.z2 - d * c["slBuf"] / 100 * R
+        n.mid = (n.z1 + n.z2) / 2
+        legEnd = s.H if d == 1 else s.L
+        n.tp1 = n.mid + c["tp1Ratio"] * (legEnd - n.mid)
+        n.tp2 = (n.mid + c["tp2Ratio"] * (legEnd - n.mid)) * (1 - d * c["tpFrontS"] / 100)
+        n.rr = abs(n.tp1 - n.mid) / max(abs(n.mid - n.sl), MINTICK)
+        n.ext = True
+        n.qual = self.f_qual(n)
+        n.stars = min(self.f_stars(n), 3)
+        self.f_draw(n)
+        self.pool.append(n)
+
     def f_step(self, s: Box | None):
         if s is None or s.done:
             return
@@ -768,6 +791,8 @@ class Sim:
                 self.killed.append(s)
             if s.fills > 0:
                 self.ended.append(s)
+            if c["extTier"] and s.fast and not getattr(s, "ext", False) and endTxt.endswith("손절"):
+                self.f_ext(s)
             if c["onePos"] and self.posSt[0] == s.drawId:
                 self.posSt = [0, self.bi]
         else:
