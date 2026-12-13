@@ -32,7 +32,9 @@ def load_grid(L):
     lo, hi = ms(L["load_lo"]), ms(L["load_hi"])
     if lo == hi: return [lo]
     n = GRID_PTS
-    return sorted({lo + (hi - lo) * k // (n - 1) for k in range(n)} - {lo}) or [hi]  # lo is exclusive (last screen of other TF)
+    g = {lo + (hi - lo) * k // (n - 1) for k in range(n)}
+    if L["source"] != "observed": g -= {lo}  # inferred: lo is the last screen of another TF (exclusive)
+    return sorted(g) or [hi]
 
 def scored(r):
     tf, _ = parse_tf(r["tf"])
@@ -47,6 +49,13 @@ groups = {}  # load row index -> sample ids
 for sid, L in of.items(): groups.setdefault(loads.index(L), []).append(sid)
 
 _cache = {}
+def runC(sid, st):
+    r = rows[sid]; L = of[sid]; tf = L["tf"]; T = ms(r["screen_utc"])
+    key = ("C", sid, st)
+    if key not in _cache:
+        _cache[key] = judge(r, snapshots({**CFG, "loadT": ms(L["load_hi"])}, tf, [T], st, L["sym"])[T])
+    return _cache[key]
+
 def run(Li, N, lt):
     """judge chars for all samples of load row Li with N bars before load time lt."""
     key = (Li, N, lt)
@@ -93,6 +102,24 @@ def verdict(sid, Ns):
     other = sorted(set(ch2) - {"O"})
     return v, f"{k}/{len(ch2)}" + (f" (그 외 {''.join(other)})" if other else "")
 
+# hyp C: history start = one fixed clock time per (broadcast, TF) (reloads reuse the cached series), fit by FIT samples
+CST = int(os.environ.get("CSTEP", "15"))
+feasC = {}
+for tf, ids in FIT.items():
+    bc = rows[ids[0]]["broadcast"]; t0 = min(ms(rows[s]["screen_utc"]) for s in ids)
+    cand = range(t0 - 8 * 3600000, t0, CST * 1000)
+    ok = [st for st in cand if all(runC(s, st) == "O" for s in ids)]
+    feasC[(bc, tf)] = ok
+    say(f"[hyp C] {bc} {tf} fixed start by {','.join(ids)}: " + (f"{iso(ok[0])}..{iso(ok[-1])} ({len(ok)} pts, step {CST}s)" if ok else "none"))
+
+def verdictC(sid):
+    L = of[sid]; key = (rows[sid]["broadcast"], L["tf"])
+    if key not in feasC or not feasC[key]: return "-", ""
+    ch = [runC(sid, st) for st in feasC[key] if st < ms(rows[sid]["screen_utc"])]
+    if not ch: return "-", ""
+    k = sum(c == "O" for c in ch); other = sorted(set(ch) - {"O"})
+    return ("O" if k == len(ch) else "~" if k else "x"), f"{k}/{len(ch)}" + (f" (그 외 {''.join(other)})" if other else "")
+
 fitset = {s for ids in FIT.values() for s in ids}
 NB = sorted(set.intersection(*[set(v) for v in feas.values()])) if feas else []
 say(f"[hyp B] TF-independent N = {NB if len(NB) < 12 else f'{NB[0]}..{NB[-1]}'}")
@@ -104,11 +131,12 @@ for part, sel in (("FIT(=N 결정에 사용)", [s for s in order if s in fitset]
     say(f"-- {part}")
     for sid in sel:
         r = rows[sid]; L = of[sid]; tf = L["tf"]
-        f0 = full(sid)
+        f0 = judge(r, snapshots({**CFG, "loadT": ms(L["load_hi"])}, tf, [ms(r["screen_utc"])], None, symbol_of(r))[ms(r["screen_utc"])])
         va, da = verdict(sid, feas.get(tf, []))
         vb, db = verdict(sid, NB)
-        say(f"{sid:4} {tf:>3} {L['load_lo'][5:16]}~{L['load_hi'][11:19]} {f0:>4} | {va:>3} {da:20} | {vb:>3} {db}")
-        for h, v in (("full", f0 == "O"), ("A", va), ("B", vb)):
+        vc, dc = verdictC(sid)
+        say(f"{sid:4} {tf:>3} {L['load_lo'][5:16]}~{L['load_hi'][11:19]} {f0:>4} | {va:>3} {da:20} | {vb:>3} {db:20} | C {vc:>2} {dc}")
+        for h, v in (("full", f0 == "O"), ("A", va), ("B", vb), ("C", vc)):
             d = tot.setdefault((part, h), {"O": 0, "~": 0, "n": 0})
             d["n"] += 1
             if v is True or v == "O": d["O"] += 1
