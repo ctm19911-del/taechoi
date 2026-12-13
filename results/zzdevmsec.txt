@@ -1,0 +1,3 @@
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '1/16'} 
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzDevMSec": 0.45} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '2/16'}  +['D12'] -[]
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzDevMSec": 0.4} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '2/16'}  +['D12'] -[]

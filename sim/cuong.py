@@ -91,6 +91,10 @@ DEFAULTS = dict(
     # ext: minLegSecK — seconds charts: minimum wave % = minLeg × tfMin^k (no max(1, ·) clamp); 0 = off
     minLegSecK=0.0,
     # ext: zzBaseRaw — in base mode, the first N levels (1 = S, 2 = S+M) still update on every chart bar
+    # ext: zzBaseLive — realtime emulation: inside a forming base bar, step base-mode levels on the partial base bar (then roll back);
+    # a new leg found intrabar fires its boxes at once (as request.security on an unconfirmed bar would)
+    zzBaseLive=False,
+    zzDevMSec=0.0,  # ext: M-level reversal % on seconds charts (<= zzBaseRawTf if set); 0 = zzDevM
     zzBaseRaw=0, zzBaseRawTf=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
@@ -208,7 +212,7 @@ class Leg:
         i, high, low = s.bi, s.high, s.low
         L = self.len
         newLeg = 0
-        zzDev = (c["zzDevS"] if L == s.lenS else c["zzDevM"] if L == s.lenM
+        zzDev = (c["zzDevS"] if L == s.lenS else (c["zzDevMSec"] if (c["zzDevMSec"] and s.tfMin <= c["zzBaseRawTf"] if c["zzBaseRawTf"] else c["zzDevMSec"] and s.tfMin < 1) else c["zzDevM"]) if L == s.lenM
                  else c["zzDevL"] if L == s.lenL else c["zzDevX"]) / 100
         if c["zzScale"] and s.tfMin > 15 and (not c["zzScaleX"] or L == s.lenX):  # ext: reversal % grows with TF above 15m
             zzDev *= (s.tfMin / 15.0) ** c["zzScale"]
@@ -351,6 +355,7 @@ class Sim:
         self.act: list[Box | None] = [None] * 24
         self.pool: list[Box] = []
         self.pivots: list[float] = []
+        self._liveEv, self._liveSeen = [], set()
         self.drawSeq = 0
         self.posSt = [0, -1]
         self.bi = -1
@@ -853,6 +858,22 @@ class Sim:
             else:
                 for lg in self.legs[nRaw:]:
                     lg.newLeg = 0
+                if c["zzBaseLive"]:
+                    saved = [dict(lg.__dict__) for lg in self.legs[nRaw:]]
+                    mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = (mb0 if c["zzBaseMb"] < 0 else c["zzBaseMb"]) * max(1, int(round(zb / self.tfMin)))
+                    if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
+                    self.high, self.low = self._agH, self._agL
+                    for lg in self.legs[nRaw:]:
+                        lg.step()
+                    for k, lg in enumerate(self.legs):
+                        if k >= nRaw and lg.newLeg:
+                            key = (self._agB, k, lg.newLeg, lg.legH, lg.legL)
+                            if key not in self._liveSeen:
+                                self._liveSeen.add(key)
+                                self._liveEv.append((k, lg.newLeg, lg.legH, lg.legL, lg.lastHb, lg.lastLb, lg.lastH, lg.lastL))
+                    for lg, d0 in zip(self.legs[nRaw:], saved):
+                        lg.__dict__.clear(); lg.__dict__.update(d0)
+                    self.high, self.low = h, l; c["zzMinBars"], c["zzDevL"] = mb0, dl0
             for lg in self.legs[:nRaw]:
                 lg.step()
         else:
@@ -873,6 +894,10 @@ class Sim:
             self.f_onLeg(2, Lg.newLeg, Lg.legH, Lg.legL, Lg.lastHb, Lg.lastLb, Lg.lastH, Lg.lastL)
         if c["useXL"]:
             self.f_onLeg(3, X.newLeg, X.legH, X.legL, X.lastHb, X.lastLb, X.lastH, X.lastL)
+        while self._liveEv:
+            k, nl, H, L, Hb, Lb, rH, rL = self._liveEv.pop(0)
+            if k < 3 or c["useXL"]:
+                self.f_onLeg(k, nl, H, L, Hb, Lb, rH, rL)
         if c["earlyPiv"] or c["regen"]:
             self.f_early()
         if c["revivePiv"] and self.killed:
