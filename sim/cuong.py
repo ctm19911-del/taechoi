@@ -79,6 +79,8 @@ DEFAULTS = dict(
     cautionRef=True, cautionFast=False,
     # ext: zzBase — on charts below zzBase minutes, zigzag levels update only at zzBase-bar closes (base-bar high/low); 0 off
     zzBase=0, zzBaseSec=False, zzDevLb=0.0,
+    # ext: minLegSec — minimum wave % on seconds charts (tfMin < 1); 0 = use minLeg. zzBaseMb — zzMinBars in base mode, counted in base bars; -1 = zzMinBars
+    minLegSec=0.0, zzBaseMb=-1,
     histFire=0, loadT=0, fireDev=1.5, fireBase=3, fireNeedP=0,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
   # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
@@ -334,6 +336,8 @@ class Sim:
     def minLegEff(self):
         c = self.cfg
         m = c["minLeg"] * max(1.0, self.tfMin) ** c["minLegK"]
+        if self.tfMin < 1 and c["minLegSec"]:
+            m = c["minLegSec"]
         if self.tfMin >= 60:
             m = max(m, c["minLeg60"])
         return m
@@ -765,7 +769,7 @@ class Sim:
             else:
                 self._agH, self._agL = max(self._agH, h), min(self._agL, l)
             if (t + tms) % bms == 0:
-                mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = mb0 * max(1, int(round(zb / self.tfMin)))
+                mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = (mb0 if c["zzBaseMb"] < 0 else c["zzBaseMb"]) * max(1, int(round(zb / self.tfMin)))
                 if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
                 self.high, self.low = self._agH, self._agL
                 for lg in self.legs:
