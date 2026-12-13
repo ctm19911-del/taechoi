@@ -75,6 +75,8 @@ DEFAULTS = dict(
     minLegK=0.0, minLeg60=0.0,
     # ext: sameEndBig — of unfilled boxes sharing the wave end (long: H, short: L) and fast flag, show only the biggest wave (1 hide, 2 remove)
     sameEndBig=False,
+    # ext: '진입 신중' — cautionRef: gray ref boxes always 신중 (Pine), cautionFast: fast boxes always 신중
+    cautionRef=True, cautionFast=False,
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
 )
@@ -807,7 +809,8 @@ class Sim:
         """Key phrases of f_text, as shown (mode 2 => ref)."""
         ref = mode == 2
         light = (s.fast and s.broke) or s.stars == 0
-        cau = s.caution or ref or s.lossPct() < self.cfg["cautionPct"]
+        c = self.cfg
+        cau = s.caution or (ref and c["cautionRef"]) or s.lossPct() < c["cautionPct"] or (s.fast and c["cautionFast"])
         return dict(light=bool(light), hurried=bool(s.fast and s.broke), caution=bool(cau),
                     starTxt=s.stars if (s.qual and s.stars > 0) else 0)
 
