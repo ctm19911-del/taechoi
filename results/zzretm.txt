@@ -1,0 +1,15 @@
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzDevMSecK": 0.1, "minLegSecK": 0.5} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '3/19'} 
+     D12 O 46331.7-46306.5 f0 m1 k10 H46360.5/L46108.1 born 12-11 15:27Z | want 46332-46306 f0 main
+     D20 O 46625.3-46591.7 f0 m1 k11 H46560.6/L46321.0 born 12-11 15:48Z | want 46625-46592 f0 main
+     D21 x 46964.7-46813.0 f2 m1 k20 H47137.6/L45620.9 born 12-11 15:54Z | want 46843-46705 f3 main
+     D22 x 46964.7-46813.0 f1 m1 k20 H47137.6/L45620.9 born 12-11 15:54Z | want 47114-4705x f0 ref
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzDevMSecK": 0.1, "minLegSecK": 0.5, "zzRetM": 0.618} {'B': '9/10', 'A': '5/29', 'C': '6/14', 'D': '1/19'}  +[] -['A13', 'A15', 'A2', 'A20', 'A30', 'A4', 'A5', 'A9', 'D12', 'D20']
+     D12 x None | want 46332-46306 f0 main
+     D20 x None | want 46625-46592 f0 main
+     D21 x 46964.7-46813.0 f2 m1 k20 H47137.6/L45620.9 born 12-11 15:54Z | want 46843-46705 f3 main
+     D22 x 46964.7-46813.0 f1 m1 k20 H47137.6/L45620.9 born 12-11 15:54Z | want 47114-4705x f0 ref
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzDevMSecK": 0.1, "minLegSecK": 0.5, "zzRetM": 0.55} {'B': '9/10', 'A': '5/29', 'C': '6/14', 'D': '1/19'}  +[] -['A13', 'A15', 'A2', 'A20', 'A30', 'A4', 'A5', 'A9', 'D12', 'D20']
+     D12 x None | want 46332-46306 f0 main
+     D20 x None | want 46625-46592 f0 main
+     D21 x 46964.7-46813.0 f2 m1 k20 H47137.6/L45620.9 born 12-11 15:54Z | want 46843-46705 f3 main
+     D22 x 46964.7-46813.0 f1 m1 k20 H47137.6/L45620.9 born 12-11 15:54Z | want 47114-4705x f0 ref

@@ -94,6 +94,7 @@ DEFAULTS = dict(
     # ext: zzBaseLive — realtime emulation: inside a forming base bar, step base-mode levels on the partial base bar (then roll back);
     # a new leg found intrabar fires its boxes at once (as request.security on an unconfirmed bar would)
     zzBaseLive=False,
+    zzRetM=0.0,  # ext: seconds charts, M level: a reversal also needs the counter move >= zzRetM × the current leg's size
     zzDevMSecK=0.0,  # ext: seconds charts M reversal % = zzDevM × tfMin^k (all tf < 1)
     zzDevMSec=0.0,  # ext: M-level reversal % on seconds charts (<= zzBaseRawTf if set); 0 = zzDevM
     zzBaseRaw=0, zzBaseRawTf=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
@@ -219,6 +220,7 @@ class Leg:
             zzDev = c["zzDevM"] * s.tfMin ** c["zzDevMSecK"] / 100
         if c["zzScale"] and s.tfMin > 15 and (not c["zzScaleX"] or L == s.lenX):  # ext: reversal % grows with TF above 15m
             zzDev *= (s.tfMin / 15.0) ** c["zzScale"]
+        rk = c["zzRetM"] if (c["zzRetM"] and L == s.lenM and s.tfMin < 1) else 0.0
         zz = c["useZigzag"]
         if c["useCascade"]:
             raise NotImplementedError("useCascade not ported")
@@ -250,7 +252,7 @@ class Leg:
                     self.eL, self.eLb = low, i
                 ext = c["zzRevExt"] and self.eL is not None
                 lowX, lowXb = (self.eL, self.eLb) if ext else (low, i)
-                if lowX <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb:
+                if lowX <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb and (not rk or self.lastL is None or self.zzH - lowX >= rk * (self.zzH - self.lastL)):
                     self.lastH, self.lastHb = self.zzH, self.zzHb
                     newLeg = 1
                     self.zzDir = -1
@@ -267,7 +269,7 @@ class Leg:
                     self.eH, self.eHb = high, i
                 ext = c["zzRevExt"] and self.eH is not None
                 highX, highXb = (self.eH, self.eHb) if ext else (high, i)
-                if highX >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb:
+                if highX >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb and (not rk or self.lastH is None or highX - self.zzL >= rk * (self.lastH - self.zzL)):
                     self.lastL, self.lastLb = self.zzL, self.zzLb
                     newLeg = -1
                     self.zzDir = 1
@@ -861,7 +863,7 @@ class Sim:
             else:
                 for lg in self.legs[nRaw:]:
                     lg.newLeg = 0
-                if c["zzBaseLive"]:
+                if c["zzBaseLive"] == 1 or (c["zzBaseLive"] == 2 and self.t >= c["loadT"]):  # 2: realtime only after chart load time
                     saved = [dict(lg.__dict__) for lg in self.legs[nRaw:]]
                     mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = (mb0 if c["zzBaseMb"] < 0 else c["zzBaseMb"]) * max(1, int(round(zb / self.tfMin)))
                     if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
