@@ -56,6 +56,12 @@ DEFAULTS = dict(
     revivePiv=0,
     # ext: apply useMerge only to levels >= mergeMin (0 = all levels, as in Pine)
     mergeMin=0,
+    # ext: merge only when the rebound between the two lows (highs) is < mergeRet × prior wave R (0 = no limit)
+    mergeRet=0.0,
+    # ext: merge only when the new extreme extends past the old one by >= mergeExt × prior wave R (0 = no limit)
+    mergeExt=0.0,
+    # ext: merge only when the far end (old H for down, old L for up) is also the next-higher level's current pivot
+    mergeHi=False,
     # ext: rangeAuto — range box length is time-based: rangeLen bars of 15m (rangeLen*15/tfMin bars)
     rangeAuto=False,
     # ext: regenEdge — on regen, the box left edge (born) is the pivot bar itself instead of the confirm bar
@@ -87,7 +93,7 @@ DEFAULTS = dict(
     tpWave=0,
     # ext: extTier — when a fast box is stopped out (손절), a next box of the same wave is drawn at 1.27R..extK×R
     # (long: H − 1.27R .. H − extK·R, SL = bottom − slBuf%R), unarmed; 0 = off
-    extTier=0, extK=1.414,
+    extTier=0, extK=1.414, extNeedPos=False,
     # ext: armClose — arming needs only the close beyond z1 (instead of the whole bar); armPct — arming line is z1 moved
     # armPct % of price further out (added to armK×R)
     armClose=False, armPct=0.0,
@@ -305,11 +311,25 @@ class Leg:
         mg = c["useMerge"] and self.sim.legs.index(self) >= c["mergeMin"] if self in self.sim.legs else c["useMerge"]
         if newLeg == 1:
             if mg and self.pUpH is not None and self.lastH > self.pUpH and self.lastL > self.pUpL:
-                legL = self.pUpL
+                ret = (self.pUpH - self.lastL) / max(self.pUpH - self.pUpL, 1e-9)
+                ml = getattr(self.sim, "mergeLog", None)
+                if ml is not None: ml.append((self.sim.t, self.sim.legs.index(self), 1, self.lastH, self.pUpL, self.lastL, self.pUpH, ret))
+                xr = (self.lastH - self.pUpH) / max(self.pUpH - self.pUpL, 1e-9)
+                hi = self.sim.legs[self.sim.legs.index(self) + 1] if c["mergeHi"] and self in self.sim.legs[:-1] else None
+                okHi = (not c["mergeHi"]) or (hi is not None and self.pUpL in (hi.lastL, hi.legL, hi.pUpL))
+                if (not c["mergeRet"] or ret < c["mergeRet"]) and xr >= c["mergeExt"] and okHi:
+                    legL = self.pUpL
             self.pUpL, self.pUpH = legL, self.lastH
         if newLeg == -1:
             if mg and self.pDnH is not None and self.lastL < self.pDnL and self.lastH < self.pDnH:
-                legH = self.pDnH
+                ret = (self.lastH - self.pDnL) / max(self.pDnH - self.pDnL, 1e-9)
+                ml = getattr(self.sim, "mergeLog", None)
+                if ml is not None: ml.append((self.sim.t, self.sim.legs.index(self), -1, self.pDnH, self.lastL, self.lastH, self.pDnL, ret))
+                xr = (self.pDnL - self.lastL) / max(self.pDnH - self.pDnL, 1e-9)
+                hi = self.sim.legs[self.sim.legs.index(self) + 1] if c["mergeHi"] and self in self.sim.legs[:-1] else None
+                okHi = (not c["mergeHi"]) or (hi is not None and self.pDnH in (hi.lastH, hi.legH, hi.pDnH))
+                if (not c["mergeRet"] or ret < c["mergeRet"]) and xr >= c["mergeExt"] and okHi:
+                    legH = self.pDnH
             self.pDnH, self.pDnL = legH, self.lastL
         self.newLeg, self.legH, self.legL = newLeg, legH, legL
         return self
@@ -795,7 +815,7 @@ class Sim:
                 self.killed.append(s)
             if s.fills > 0:
                 self.ended.append(s)
-            if c["extTier"] and s.fast and not getattr(s, "ext", False) and endTxt.endswith("손절"):
+            if c["extTier"] and s.fast and not getattr(s, "ext", False) and endTxt.endswith("손절") and (before > 0 or not c["extNeedPos"]):
                 self.f_ext(s)
             if c["onePos"] and self.posSt[0] == s.drawId:
                 self.posSt = [0, self.bi]
