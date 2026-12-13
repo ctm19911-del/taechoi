@@ -88,6 +88,8 @@ DEFAULTS = dict(
     zzBase=0, zzBaseSec=False, zzDevLb=0.0,
     # ext: minLegSec — minimum wave % on seconds charts (tfMin < 1); 0 = use minLeg. zzBaseMb — zzMinBars in base mode, counted in base bars; -1 = zzMinBars
     minLegSec=0.0, zzBaseMb=-1,
+    # ext: minLegSecK — seconds charts: minimum wave % = minLeg × tfMin^k (no max(1, ·) clamp); 0 = off
+    minLegSecK=0.0,
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
     tpWave=0,
@@ -370,6 +372,8 @@ class Sim:
         m = c["minLeg"] * max(1.0, self.tfMin) ** c["minLegK"]
         if self.tfMin < 1 and c["minLegSec"]:
             m = c["minLegSec"]
+        if self.tfMin < 1 and c["minLegSecK"]:
+            m = c["minLeg"] * self.tfMin ** c["minLegSecK"]
         if self.tfMin >= 60:
             m = max(m, c["minLeg60"])
         return m
