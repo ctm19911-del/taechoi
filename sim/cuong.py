@@ -79,7 +79,7 @@ DEFAULTS = dict(
     cautionRef=True, cautionFast=False,
     # ext: zzBase — on charts below zzBase minutes, zigzag levels update only at zzBase-bar closes (base-bar high/low); 0 off
     zzBase=0, zzBaseSec=False, zzDevLb=0.0,
-    histFire=0, loadT=0,  # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit
+    histFire=0, loadT=0,  # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
@@ -688,11 +688,11 @@ class Sim:
             s.armed = True
         if c["histFire"] and 0 < s.fills < 3 and self.t < c["loadT"]:
             fireP = e1 + s.dir * abs(e1 - e3) / 3
-            if (c["histFire"] == 1 and (high >= fireP if s.dir == 1 else low <= fireP)) or (c["histFire"] == 2 and s.tp1Hit):
+            if (c["histFire"] == 1 and (high >= fireP if s.dir == 1 else low <= fireP)) or (c["histFire"] >= 2 and s.tp1Hit):
                 s.fills = 3; s.fire = True
         if s.fills != before:
             s.avg = e1 if s.fills == 1 else (e1 + e2) / 2 if s.fills == 2 else (e1 + e2 + e3) / 3
-            if s.tp1Hit:
+            if s.tp1Hit and c["histFire"] != 3:  # histFire 3: top-up to 3/3 keeps the SL (평단 at TP1 time)
                 s.sl = s.avg
             if before == 0:
                 s.fillT = self.t

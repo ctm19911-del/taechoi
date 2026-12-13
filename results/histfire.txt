@@ -1,0 +1,9 @@
+sim/d11_histfire.py — 전체 히스토리 + loads.csv 로드 시각(구간 3점), 42행
+BEST hf0: O 10/42 | B3 B4 B5 B7 A15 A20 A19 A23 A24 C15
+BEST hf1: O 6/42  (B4 B5 B7 A24 잃음)
+BEST hf2: O 7/42  (B4 B5 B7 잃음)
+BEST hf3: O 10/42 (변화 없음)
+EXP  hf0: O 11/42 | D3 B3 B4 B5 B7 A15 A20 A19 A23 A24 C16
+EXP  hf1: O 8/42  (+C17 C14, -B4 B5 B7 A24 C16)
+EXP  hf2: O 10/42 (+C17 C14, -B4 B5 B7)
+EXP  hf3: O 13/42 (+C17 C14, 잃는 행 없음)
