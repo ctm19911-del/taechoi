@@ -79,7 +79,8 @@ DEFAULTS = dict(
     cautionRef=True, cautionFast=False,
     # ext: zzBase — on charts below zzBase minutes, zigzag levels update only at zzBase-bar closes (base-bar high/low); 0 off
     zzBase=0, zzBaseSec=False, zzDevLb=0.0,
-    histFire=0, loadT=0,  # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
+    histFire=0, loadT=0, fireDev=1.5, fireBase=3,  # histFire 4: after a fill, price moving fireDev% from the extreme since the fill (judged at fireBase-minute closes) -> 3/3 불타기 (SL kept)
+  # ext: on history bars (t < loadT, chart load time) a partial position becomes 3/3 '불타기' when 1: price reaches fireP (z1 -/+ width/3), 2: TP1 hit, 3: TP1 hit and SL stays
   # zzBaseSec: base mode only on second charts; zzDevLb: lvl2 reversal % while in base mode (0 = zzDevL)
     # ext: zzScale k>0 — above 15m, zigzag reversal % x (tf/15)^k
     zzScale=0.0, zzScaleX=False,  # zzScaleX: only the XL level
@@ -686,13 +687,26 @@ class Sim:
         armLv = e1 + s.dir * c["armK"] * (s.H - s.L)
         if allowed and not s.armed and (low > armLv if s.dir == 1 else high < armLv):
             s.armed = True
-        if c["histFire"] and 0 < s.fills < 3 and self.t < c["loadT"]:
+        if c["histFire"] == 4 and s.fills > 0 and not getattr(s, "fire", False):
+            ext = getattr(s, "fext", None)
+            if ext is None or (high > ext if s.dir == -1 else low < ext):
+                ext = high if s.dir == -1 else low
+            s.fext = ext
+            thr = ext * (1 - s.dir * -1 * c["fireDev"] / 100) if False else (ext * (1 - c["fireDev"] / 100) if s.dir == -1 else ext * (1 + c["fireDev"] / 100))
+            if (low <= thr if s.dir == -1 else high >= thr):
+                s.firePend = True
+            fb = c["fireBase"]
+            closeNow = self.tfMin >= fb or (self.t + int(round(self.tfMin * 60000))) % int(fb * 60000) == 0
+            if getattr(s, "firePend", False) and closeNow:
+                s.fire = True
+                s.fills = 3
+        if c["histFire"] in (1, 2, 3) and 0 < s.fills < 3 and self.t < c["loadT"]:
             fireP = e1 + s.dir * abs(e1 - e3) / 3
             if (c["histFire"] == 1 and (high >= fireP if s.dir == 1 else low <= fireP)) or (c["histFire"] >= 2 and s.tp1Hit):
                 s.fills = 3; s.fire = True
         if s.fills != before:
             s.avg = e1 if s.fills == 1 else (e1 + e2) / 2 if s.fills == 2 else (e1 + e2 + e3) / 3
-            if s.tp1Hit and c["histFire"] != 3:  # histFire 3: top-up to 3/3 keeps the SL (평단 at TP1 time)
+            if s.tp1Hit and c["histFire"] not in (3, 4):  # histFire 3: top-up to 3/3 keeps the SL (평단 at TP1 time)
                 s.sl = s.avg
             if before == 0:
                 s.fillT = self.t
