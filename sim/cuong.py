@@ -698,10 +698,11 @@ class Sim:
             fireP = e1 + s.dir * abs(e1 - e3) / 3
             if (low <= fireP if s.dir == -1 else high >= fireP):
                 s.fireB = True
-            if getattr(s, "fireA", False) and (c["fireNeedP"] == 0 or getattr(s, "fireB", False)):
-                s.firePend = True
+            if getattr(s, "fireA", False) and (c["fireNeedP"] == 0 or getattr(s, "fireB", False)) and not getattr(s, "firePend", False):
+                s.firePend, s.firePendBi = True, self.bi
             fb = c["fireBase"]
-            closeNow = self.tfMin >= fb or (self.t + int(round(self.tfMin * 60000))) % int(fb * 60000) == 0
+            # judged at a confirmed close: chart TF >= fireBase -> next bar (condition bar has closed); else the fireBase-minute close
+            closeNow = (self.bi > getattr(s, "firePendBi", self.bi)) if self.tfMin >= fb else (self.t + int(round(self.tfMin * 60000))) % int(fb * 60000) == 0
             if getattr(s, "firePend", False) and closeNow:
                 s.fire = True
                 s.fills = 3
