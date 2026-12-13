@@ -90,6 +90,8 @@ DEFAULTS = dict(
     minLegSec=0.0, zzBaseMb=-1,
     # ext: minLegSecK — seconds charts: minimum wave % = minLeg × tfMin^k (no max(1, ·) clamp); 0 = off
     minLegSecK=0.0,
+    # ext: zzBaseRaw — in base mode, the first N levels (1 = S, 2 = S+M) still update on every chart bar
+    zzBaseRaw=0, zzBaseRawTf=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
     tpWave=0,
@@ -834,6 +836,7 @@ class Sim:
         self.t, self.open, self.high, self.low, self.close = t, o, h, l, cl
         self.ts.append(t); self.hs.append(h); self.ls.append(l); self.cs.append(cl)
         zb = c["zzBase"]
+        nRaw = c["zzBaseRaw"] if (not c["zzBaseRawTf"] or self.tfMin <= c["zzBaseRawTf"]) else 0
         if zb and self.tfMin < zb and (not c["zzBaseSec"] or self.tfMin < 1):  # ext: zigzag updated only at closes of zb-minute base bars (base-bar high/low)
             bms = int(round(zb * 60000)); tms = int(round(self.tfMin * 60000))
             if self._agB != t // bms:
@@ -844,12 +847,14 @@ class Sim:
                 mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = (mb0 if c["zzBaseMb"] < 0 else c["zzBaseMb"]) * max(1, int(round(zb / self.tfMin)))
                 if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
                 self.high, self.low = self._agH, self._agL
-                for lg in self.legs:
+                for lg in self.legs[nRaw:]:
                     lg.step()
                 self.high, self.low = h, l; c["zzMinBars"], c["zzDevL"] = mb0, dl0
             else:
-                for lg in self.legs:
+                for lg in self.legs[nRaw:]:
                     lg.newLeg = 0
+            for lg in self.legs[:nRaw]:
+                lg.step()
         else:
             for lg in self.legs:
                 lg.step()
