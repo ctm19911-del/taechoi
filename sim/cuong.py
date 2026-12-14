@@ -95,6 +95,7 @@ DEFAULTS = dict(
     # a new leg found intrabar fires its boxes at once (as request.security on an unconfirmed bar would)
     zzBaseLive=False,
     posZoneHide=False,
+    zzDevLb15=0.0,  # ext: lvl2 reversal % in base mode on charts <= 15s (0 = zzDevLb)
     zzRetM=0.0, zzRetOr=False, zzRetMin=0.2, zzRetAll=False,  # zzRetOr: reverse if (move >= zzDev%) OR (move >= zzRetM × current leg AND move >= zzRetMin%); zzRetAll: M level on every TF
      # ext: seconds charts, M level: a reversal also needs the counter move >= zzRetM × the current leg's size
     zzDevMSecK=0.0,  # ext: seconds charts M reversal % = zzDevM × tfMin^k (all tf < 1)
@@ -864,7 +865,7 @@ class Sim:
                 self._agH, self._agL = max(self._agH, h), min(self._agL, l)
             if (t + tms) % bms == 0:
                 mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = (mb0 if c["zzBaseMb"] < 0 else c["zzBaseMb"]) * max(1, int(round(zb / self.tfMin)))
-                if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
+                if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb15"] if (c["zzDevLb15"] and self.tfMin <= 0.25) else c["zzDevLb"]
                 self.high, self.low = self._agH, self._agL
                 for lg in self.legs[nRaw:]:
                     lg.step()
@@ -875,7 +876,7 @@ class Sim:
                 if c["zzBaseLive"] == 1 or (c["zzBaseLive"] == 2 and self.t >= c["loadT"]):  # 2: realtime only after chart load time
                     saved = [dict(lg.__dict__) for lg in self.legs[nRaw:]]
                     mb0, dl0 = c["zzMinBars"], c["zzDevL"]; c["zzMinBars"] = (mb0 if c["zzBaseMb"] < 0 else c["zzBaseMb"]) * max(1, int(round(zb / self.tfMin)))
-                    if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb"]
+                    if c["zzDevLb"]: c["zzDevL"] = c["zzDevLb15"] if (c["zzDevLb15"] and self.tfMin <= 0.25) else c["zzDevLb"]
                     self.high, self.low = self._agH, self._agL
                     for lg in self.legs[nRaw:]:
                         lg.step()
@@ -962,7 +963,7 @@ class Sim:
         for i, o in enumerate(lv):
             if o.fills > 0 and (posS is None or nz(o.fillBar, -1) >= nz(posS.fillBar, -1)):
                 posS, posIdx = o, i
-        if c["posZoneHide"] and posS is not None:  # ext: hide unfilled same-dir boxes lying inside the open position's box..SL range
+        if c["posZoneHide"] and posS is not None and (c["posZoneHide"] != 2 or self.tfMin < 1):  # 2 = seconds charts only  # ext: hide unfilled same-dir boxes lying inside the open position's box..SL range
             zlo, zhi = (posS.bot, posS.sl0) if posS.dir == -1 else (posS.sl0, posS.top)
             keep = [o for o in lv if not (o.fills == 0 and o.dir == posS.dir and o.bot < zhi and o.top > zlo)]
             posIdx = keep.index(posS); lv = keep

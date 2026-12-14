@@ -1,0 +1,22 @@
+EXP {} {'B': '9/10', 'A': '12/29', 'C': '5/14', 'D': '1/19'} 
+     A3 x None | want 50487-50409 f0 main
+     A15 O 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:44Z | want 51019-50944 f0 main
+     A16 x None | want 50487-50409 f0 main
+     A17 x 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:44Z | want 51307-51202 f0 main
+     A18 x None | want 50487-50409 f0 main
+     A20 O 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:44Z | want 51019-50944 f0 main
+     A21 x 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:44Z | want 50988-50955 f0 main
+     A22 x None | want 50594-50553 f0 main
+     A28 x None | want 50487-50409 f0 main
+     A29 x None | want 50487-50409 f0 main
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzRetM": 0.618, "zzRetOr": true, "zzRetMin": 0.435} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '4/19'}  +['A5', 'C8', 'D12', 'D20', 'D22'] -[]
+     A3 x None | want 50487-50409 f0 main
+     A15 O 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:36Z | want 51019-50944 f0 main
+     A16 x None | want 50487-50409 f0 main
+     A17 x 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:36Z | want 51307-51202 f0 main
+     A18 x None | want 50487-50409 f0 main
+     A20 O 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:36Z | want 51019-50944 f0 main
+     A21 x 51019.0-50944.1 f0 m1 k10 H51104.4/L50355.3 born 12-09 17:36Z | want 50988-50955 f0 main
+     A22 x None | want 50594-50553 f0 main
+     A28 x None | want 50487-50409 f0 main
+     A29 x None | want 50487-50409 f0 main
