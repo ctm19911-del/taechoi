@@ -82,6 +82,9 @@ def text_flags(txt):
                 caution=("진입 신중" in txt) or ("로스 좁음" in txt))
 
 
+REF_ON = set()  # broadcast ids known to have the ref option on even without a sampled gray row
+
+
 def evaluate(cfg, verbose=False, start=None):
     rows = []
     for r in read("samples.csv"):
@@ -98,6 +101,10 @@ def evaluate(cfg, verbose=False, start=None):
     for (tf, sym), ts in need.items():
         for t, s in snapshots(cfg, tf, ts, start, sym).items():
             sims[(tf, sym, t)] = s
+    # '포지션 중에도 다음 타점 박스를 참고로 표시' option (12-14, user): a broadcast with any gray (ref) row has it ON (strict).
+    # Otherwise it may be OFF: a row whose screen shows no box in that direction (want none) also passes when our model is in a
+    # position and only shows a gray ref box there (with the option off that box would be hidden). REF_ON overrides by broadcast id.
+    refOn = {r["broadcast"] for r in read("samples.csv") if r["shown"] == "ref"} | REF_ON
     res = []
     for r in rows:
         sim = sims[(r["tf"], r["sym"], ms(r["screen_utc"]))]
@@ -114,15 +121,20 @@ def evaluate(cfg, verbose=False, start=None):
         if o:
             price = abs(o["top"] - px(r["top"])[0]) <= px(r["top"])[1] and (not r["bottom"] or abs(o["bot"] - px(r["bottom"])[0]) <= px(r["bottom"])[1])
             fills = r["fills"] == "" or o["fills"] == int(r["fills"])
+        refOpt = "on" if r["broadcast"] in refOn else "maybe_off"
+        inPos = any(c["fills"] > 0 for c in snap["shown"])
         if want_mode == 0:
             price = fills = o is None
+            if refOpt == "maybe_off" and o is not None and got_mode == 2 and inPos:
+                price = fills = True
+                got_mode = 0
         mode = got_mode == want_mode
         tf_ = text_flags(r["text"])
         txt = None
         if tf_ is not None and o:
             txt = sum([tf_["light"] == o["light"], tf_["hurried"] == o["hurried"],
                        tf_["stars"] == o["starTxt"], tf_["caution"] == o["caution"]]) / 4
-        res.append(dict(id=r["id"], tf=r["tf"], unc=r["unc"], price=price, fills=fills, mode=mode, all=price and fills and mode, text=txt,
+        res.append(dict(refOpt=refOpt, id=r["id"], tf=r["tf"], unc=r["unc"], price=price, fills=fills, mode=mode, all=price and fills and mode, text=txt,
                         got=None if not o else f"{o['top']:.1f}-{o['bot']:.1f} f{o['fills']} m{o['mode']} k{o['kind']} "
                                                 f"H{o['H']}/L{o['L']} born {iso(o['born'])}",
                         want=f"{r['top']}-{r['bottom']} f{r['fills']} {r['shown']}"))
