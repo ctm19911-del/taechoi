@@ -5,6 +5,7 @@ Text score  = reference only (가벼운 타점 / 급하게 / ★ count / 진입 
 Aux checks  = reference only: box absent, last ended-position label, box left edge (±2 bars).
 Rows with tf '?' or flagged replay are skipped.
 """
+import re
 import copy, csv, os, sys
 from collections import defaultdict
 from cuong import Sim, TF_MIN, load, ms, iso, Z
@@ -22,7 +23,12 @@ def read(name):
 def parse_tf(raw):
     """'15?' -> ('15', True); '30s' -> ('30s', False). Returns (tf, uncertain)."""
     unc = "?" in raw
-    return raw.replace("?", "").strip(), unc
+    tf = raw.replace("?", "").strip()
+    if re.fullmatch(r"\d+m", tf):  # '1m' -> '1' (minute TFs are bare numbers)
+        tf = tf[:-1]
+    if tf.upper() in ("1D", "D"):
+        tf = "1D"
+    return tf, unc
 
 
 def symbol_of(row):

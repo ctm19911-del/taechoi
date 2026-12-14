@@ -4,15 +4,25 @@ Rows marked as old-indicator screens (notes contain '구버전') are reported se
 import sys, json; sys.path.insert(0, "/home/user/cuong/sim")
 from startexp import BEST, EXP; from score import evaluate, read
 BUNDLE = {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzRetM": 0.618, "zzRetOr": True, "zzRetMin": 0.435, "minLegSecK": 0.56}
-CFGS = {"BEST": BEST, "EXP": EXP, "EXP+묶음": {**EXP, **BUNDLE}, "EXP+묶음+regenHL1": {**EXP, **BUNDLE, "regenHL": 1}}
+V098 = {**BEST, "useZigzag": False, "autoLen": False, "zzBase": 0, "lenSi": 5, "lenMi": 18, "lenLi": 10**7, "useXL": False, "tpWave": 1}  # v0.9.8 설정창: 피벗 18 / 작은 파동 5 (minLoss 0.25는 BEST에 있음)
+CFGS = {"v0.9.8(18/5)": V098, "BEST": BEST, "EXP": EXP, "EXP+묶음": {**EXP, **BUNDLE}, "EXP+묶음+regenHL1": {**EXP, **BUNDLE, "regenHL": 1}}
 old = {r["id"] for r in read("samples.csv") if r["id"].startswith("E") and "구버전" in r["notes"]}
-for name, cfg in CFGS.items():
-    s, res, aux = evaluate(cfg)
-    g = {}
-    for r in res: g.setdefault(r["id"][0], []).append(r)
-    E = g.get("E", [])
-    cur = [r for r in E if r["id"] not in old]; ol = [r for r in E if r["id"] in old]
-    print(name, {k: f"{sum(r['all'] for r in v)}/{len(v)}" for k, v in g.items()},
-          f"| E 현행 {sum(r['all'] for r in cur)}/{len(cur)}, E 구버전 {sum(r['all'] for r in ol)}/{len(ol)}", flush=True)
-    for r in E:
-        print(f"    {r['id']:4} {r['tf']:>3} {'O' if r['all'] else 'x'} p{int(r['price'])}f{int(r['fills'])}m{int(r['mode'])}{' 구버전' if r['id'] in old else ''} | got {r['got']} | want {r['want']}", flush=True)
+def run(name):
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf): s, res, aux = evaluate(CFGS[name], verbose=True)
+    lines = {l.split(" ")[0]: l for l in buf.getvalue().splitlines()}
+    return name, res, lines
+if __name__ == "__main__":
+    from multiprocessing import Pool
+    with Pool(4) as p:
+        outs = p.map(run, list(CFGS))
+    for name, res, lines in outs:
+        g = {}
+        for r in res: g.setdefault(r["id"][0], []).append(r)
+        E = g.get("E", [])
+        cur = [r for r in E if r["id"] not in old]; ol = [r for r in E if r["id"] in old]
+        print(name, {k: f"{sum(r['all'] for r in v)}/{len(v)}" for k, v in g.items()},
+              f"| E 현행 {sum(r['all'] for r in cur)}/{len(cur)}, E 구버전 {sum(r['all'] for r in ol)}/{len(ol)}", flush=True)
+        for r in E:
+            print("    " + lines.get(r["id"], r["id"]) + (" [구버전]" if r["id"] in old else ""), flush=True)
