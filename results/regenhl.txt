@@ -1,0 +1,27 @@
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzRetM": 0.618, "zzRetOr": true, "zzRetMin": 0.435, "minLegSecK": 0.56} {'B': '9/10', 'A': '14/29', 'C': '6/14', 'D': '4/19'} 
+     A2 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:32Z | want 50569-50518 f0 main
+     A3 x None | want 50487-50409 f0 main
+     A9 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:32Z | want 50569-50518 f0 main
+     A16 x None | want 50487-50409 f0 main
+     A28 x None | want 50487-50409 f0 main
+     A30 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:32Z | want 50569-50518 f0 main
+     C12 O 47108.3-46949.8 f1 m1 k20 H47289.0/L45704.0 born 12-06 15:26Z | want 47108-46950 f1 main
+     C16 O 47108.3-46949.8 f1 m1 k20 H47289.0/L45704.0 born 12-06 15:26Z | want 47108-46950 f1 main
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzRetM": 0.618, "zzRetOr": true, "zzRetMin": 0.435, "minLegSecK": 0.56, "regenHL": 1} {'B': '9/10', 'A': '14/29', 'C': '6/14', 'D': '4/19'}  +[] -[]
+     A2 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:50Z | want 50569-50518 f0 main
+     A3 x None | want 50487-50409 f0 main
+     A9 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:50Z | want 50569-50518 f0 main
+     A16 x None | want 50487-50409 f0 main
+     A28 x None | want 50487-50409 f0 main
+     A30 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:50Z | want 50569-50518 f0 main
+     C12 O 47108.3-46949.8 f1 m1 k20 H47289.0/L45704.0 born 12-06 15:26Z | want 47108-46950 f1 main
+     C16 O 47108.3-46949.8 f1 m1 k20 H47289.0/L45704.0 born 12-06 15:26Z | want 47108-46950 f1 main
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzRetM": 0.618, "zzRetOr": true, "zzRetMin": 0.435, "minLegSecK": 0.56, "regenHL": 2} {'B': '4/10', 'A': '14/29', 'C': '6/14', 'D': '4/19'}  +[] -['B1', 'B2', 'B4', 'B5', 'B7']
+     A2 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:50Z | want 50569-50518 f0 main
+     A3 x None | want 50487-50409 f0 main
+     A9 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:50Z | want 50569-50518 f0 main
+     A16 x None | want 50487-50409 f0 main
+     A28 x None | want 50487-50409 f0 main
+     A30 O 50569.0-50517.6 f0 m1 k10 H50973.5/L50458.9 born 12-09 16:50Z | want 50569-50518 f0 main
+     C12 O 47108.3-46949.8 f1 m1 k20 H47289.0/L45704.0 born 12-06 15:26Z | want 47108-46950 f1 main
+     C16 O 47108.3-46949.8 f1 m1 k20 H47289.0/L45704.0 born 12-06 15:26Z | want 47108-46950 f1 main

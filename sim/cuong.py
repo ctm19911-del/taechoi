@@ -95,6 +95,8 @@ DEFAULTS = dict(
     # a new leg found intrabar fires its boxes at once (as request.security on an unconfirmed bar would)
     zzBaseLive=False,
     posZoneHide=False,
+    showSmallSec=False,  # ext: draw S-level (lvl0) boxes on seconds charts only
+    regenHL=0,  # ext: when a level confirms a higher low (long) / lower high (short) after the box's wave, keep values/TP, move born to the confirm bar, reset arming+fills (1 unfilled only, 2 incl. filled)
     zzDevLb15=0.0,  # ext: lvl2 reversal % in base mode on charts <= 15s (0 = zzDevLb)
     zzRetM=0.0, zzRetOr=False, zzRetMin=0.2, zzRetAll=False,  # zzRetOr: reverse if (move >= zzDev%) OR (move >= zzRetM × current leg AND move >= zzRetMin%); zzRetAll: M level on every TF
      # ext: seconds charts, M level: a reversal also needs the counter move >= zzRetM × the current leg's size
@@ -494,7 +496,7 @@ class Sim:
     # ---- confirmed boxes ----
     def f_spawn(self, lvl, d, H, L, fast, ext):
         c = self.cfg
-        if not (lvl > 0 or c["showSmall"]):
+        if not (lvl > 0 or c["showSmall"] or (c["showSmallSec"] and self.tfMin < 1)):
             return
         n = self.f_make(d, lvl, H, L, fast, ext)
         self._newFast = fast
@@ -541,6 +543,19 @@ class Sim:
             for o in self.pool:
                 if not o.done and o.fills == 0 and o.lvl == lvl and o.dir == nl and (o.L == L if nl == 1 else o.H == H):
                     o.done = True
+        if c["regenHL"]:
+            for o in self.pool:
+                if o.done or o.lvl != lvl or (c["regenHL"] == 1 and o.fills > 0) or getattr(o, "ext", False) and False:
+                    continue
+                hit = (nl == -1 and o.dir == 1 and L > o.L and o.Hb is not None and Lb is not None and Lb > o.Hb and L < o.H) or \
+                      (nl == 1 and o.dir == -1 and H < o.H and o.Lb is not None and Hb is not None and Hb > o.Lb and H > o.L)
+                if hit:
+                    if c["onePos"] and self.posSt[0] == o.drawId:
+                        self.posSt = [0, self.bi]
+                    o.fills, o.avg, o.tp1Hit, o.sl, o.armed = 0, None, False, o.sl0, False
+                    o.fillBar = o.fillT = None
+                    o.touched = False
+                    o.born = self.t
         self.pivots.append(H if nl == 1 else L)
         if len(self.pivots) > 40:
             self.pivots.pop(0)
