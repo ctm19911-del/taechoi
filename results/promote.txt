@@ -1,0 +1,13 @@
+BEST             B9 A11 C2 D0 E3 (계 25) aux 6 | +[] -[]
+BEST slBuf1.0    B9 A11 C2 D0 E3 (계 25) aux 6 | +[] -[]
+EXP              B9 A11 C6 D1 E4 (계 31) aux 6 | +[] -[]
+EXP slBuf1.0     B9 A11 C6 D1 E4 (계 31) aux 6 | +[] -[]
+EXP+promote      B9 A11 C6 D1 E4 (계 31) aux 6 | +[] -[]
+EXP+redrawEnd1   B6 A11 C6 D1 E4 (계 28) aux 6 | +[] -['B1', 'B4', 'B5']
+EXP+redrawEnd2   B6 A11 C6 D1 E4 (계 28) aux 6 | +[] -['B1', 'B4', 'B5']
+새 BEST(slBuf1.0)   B9 A11 C2 D0 E3 (계 25) aux 6
+새 EXP(+promote)    B9 A11 C6 D1 E4 (계 31) aux 6
+새 EXP+묶음           B9 A14 C6 D1 E4 (계 34) aux 6
+묶음 slBuf0.5 promote끔   B9 A14 C6 D4 E4 (계 37) D행 ['D12', 'D20', 'D22', 'D3']
+묶음 slBuf1.0 promote끔   B9 A14 C6 D1 E4 (계 34) D행 ['D3']
+묶음 slBuf0.5 promote켬   B9 A14 C6 D4 E4 (계 37) D행 ['D12', 'D20', 'D22', 'D3']

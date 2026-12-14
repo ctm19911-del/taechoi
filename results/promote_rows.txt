@@ -1,0 +1,30 @@
+== EXP+promote
+B1     5  OK  p1 f1 m1 want 45775-45450 f0 main          got 45758.7-45450.0 f0 m1 k31 H48250.0/L46045.3 born 12-08 01:00Z
+B4     1  OK  p1 f1 m1 want 45775-45450 f0 main          got 45758.7-45450.0 f0 m1 k21 H48250.0/L46045.3 born 12-08 00:23Z
+B5     5  OK  p1 f1 m1 want 45775-45450 f0 main          got 45758.7-45450.0 f0 m1 k31 H48250.0/L46045.3 born 12-08 01:00Z
+E1    1D  --  p0 f0 m0 want 42930-32612 f1 main          got None
+E5     1  OK  p1 f1 m1 want 53638-53327 f2 main          got 53637.4-53319.2 f2 m1 k30 H54000.0/L50818.9 born 12-03 13:17Z
+E6   30s  --  p0 f0 m0 want 53638-53327 f2 main          got None
+E7   30s  --  p0 f0 m0 want 53829-53714 f0 main          got None
+E9     2  --  p0 f0 m1 want 53828-53497 f2 main          got 60275.4-59219.5 f0 m1 k30 H61479.0/L50920.8 born 12-03 13:52Z
+E10    2  --  p0 f0 m1 want 53828-53497 f2 main          got 53583.4-53426.7 f0 m1 k10 H53762.0/L52195.4 born 12-03 14:58Z
+E11    2  --  p0 f0 m1 want 53637-53319 f0 main          got 53583.4-53426.7 f1 m1 k10 H53762.0/L52195.4 born 12-03 14:58Z
+E15    1  --  p0 f1 m0 want 55402-54885 f0 main          got 55317.0-54858.9 f0 m2 k31 H54000.0/L50818.9 born 12-03 16:02Z
+E17  30s  --  p0 f0 m0 want 54952-54485 f0 main          got None
+E19    1  --  p0 f1 m1 want 55402-54885 f0 main          got 55317.0-54858.9 f0 m1 k31 H54000.0/L50818.9 born 12-03 16:02Z
+E21    1  --  p0 f1 m1 want 55402-54885 f0 main          got 55317.0-54858.9 f0 m1 k31 H54000.0/L50818.9 born 12-03 16:02Z
+== EXP+redrawEnd1
+B1     5  --  p0 f1 m1 want 45775-45450 f0 main          got 46196.1-45871.1 f0 m1 k30 H48750.0/L45500.7 born 12-08 16:00Z
+B4     1  --  p0 f1 m1 want 45775-45450 f0 main          got 46196.1-45871.1 f0 m1 k20 H48750.0/L45500.7 born 12-08 16:04Z
+B5     5  --  p0 f1 m1 want 45775-45450 f0 main          got 46196.1-45871.1 f0 m1 k30 H48750.0/L45500.7 born 12-08 16:00Z
+E1    1D  --  p0 f0 m0 want 42930-32612 f1 main          got None
+E5     1  OK  p1 f1 m1 want 53638-53327 f2 main          got 53637.4-53319.2 f2 m1 k30 H54000.0/L50818.9 born 12-03 13:17Z
+E6   30s  --  p0 f0 m0 want 53638-53327 f2 main          got None
+E7   30s  --  p0 f0 m0 want 53829-53714 f0 main          got None
+E9     2  --  p0 f0 m1 want 53828-53497 f2 main          got 60275.4-59219.5 f0 m1 k30 H61479.0/L50920.8 born 12-03 13:52Z
+E10    2  --  p0 f0 m1 want 53828-53497 f2 main          got 53583.4-53426.7 f0 m1 k10 H53762.0/L52195.4 born 12-03 14:58Z
+E11    2  --  p0 f0 m1 want 53637-53319 f0 main          got 53583.4-53426.7 f1 m1 k10 H53762.0/L52195.4 born 12-03 14:58Z
+E15    1  --  p0 f1 m0 want 55402-54885 f0 main          got 54928.4-54839.8 f0 m2 k10 H55029.4/L54143.5 born 12-03 16:32Z
+E17  30s  --  p0 f0 m0 want 54952-54485 f0 main          got None
+E19    1  --  p0 f1 m1 want 55402-54885 f0 main          got 55317.0-54858.9 f0 m1 k31 H54000.0/L50818.9 born 12-03 16:02Z
+E21    1  --  p0 f1 m1 want 55402-54885 f0 main          got 55317.0-54858.9 f0 m1 k31 H54000.0/L50818.9 born 12-03 16:02Z

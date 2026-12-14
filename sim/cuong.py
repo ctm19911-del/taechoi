@@ -113,6 +113,10 @@ DEFAULTS = dict(
     # ext (cascade 계열 표시): pickLvl — unfilled boxes rank by level first (higher level ahead), then distance to price;
     # pickNormFirst — within one wave (same dir/H/L) the normal box ranks ahead of the fast box
     pickLvl=False, pickNormFirst=False,
+    # ext (12-03 E): promote — once a wave's normal box is stopped out (손절), its fast box ranks first for display;
+    # once the fast box is stopped, its ext box (extTier) does. redrawEnd — a box whose position ended comes back
+    # (same values, fills 0, unarmed, left edge = now): 1 after 본절/TP2, 2 also after 손절
+    promote=False, redrawEnd=0,
     cascade=0, cascN=10, cascS=3, cascM=1, cascMin=1,
     # ext: cascTent — 잠정 극점: on each level >= 1, while its current leg runs (last confirmed swing = low → up leg), the highest
     # high since that low, once it confirms as a left/right cascS pivot, is a tentative vertex: it fires the leg (boxes, TP leg end,
@@ -524,6 +528,7 @@ class Sim:
         self.killed: list[Box] = []  # boxes removed by killThru (revive candidates)
         self.sPivL: list = []  # S-level confirmed pivots (value, bar index) — for tpWave
         self.sPivH: list = []
+        self.stopWave: set = set()  # (dir, H, L, tier) of boxes stopped out — promote
 
     # ---- helpers ----
     def ma52(self):
@@ -1002,6 +1007,19 @@ class Sim:
                 self.killed.append(s)
             if s.fills > 0:
                 self.ended.append(s)
+                if endTxt.endswith("손절"):
+                    self.stopWave.add((s.dir, s.H, s.L, 2 if getattr(s, "ext", False) else 1 if s.fast else 0))
+                if c["redrawEnd"] and (c["redrawEnd"] == 2 or not endTxt.endswith("손절")):
+                    n = copy.copy(s)
+                    n.done, n.fills, n.avg, n.tp1Hit, n.sl, n.armed = False, 0, None, False, s.sl0, False
+                    n.fillBar = n.fillT = None
+                    n.touched = False
+                    n.endTxt, n.endT = "", None
+                    for k in ("fire", "firePend", "rearm", "broke"):
+                        if hasattr(n, k): setattr(n, k, False)
+                    n.born = self.t
+                    self.f_draw(n)
+                    self.pool.append(n)
             if c["extTier"] and s.fast and not getattr(s, "ext", False) and endTxt.endswith("손절") and (before > 0 or not c["extNeedPos"]):
                 self.f_ext(s)
             if c["onePos"] and self.posSt[0] == s.drawId:
@@ -1162,7 +1180,11 @@ class Sim:
             zlo, zhi = (posS.bot, posS.sl0) if posS.dir == -1 else (posS.sl0, posS.top)
             keep = [o for o in lv if not (o.fills == 0 and o.dir == posS.dir and o.bot < zhi and o.top > zlo)]
             posIdx = keep.index(posS); lv = keep
+        def tier(o): return 2 if getattr(o, "ext", False) else 1 if o.fast else 0
+        def prom(o): return c["promote"] and tier(o) > 0 and (o.dir, o.H, o.L, tier(o) - 1) in self.stopWave
         def ahead(o2, o):
+            if c["promote"] and prom(o2) != prom(o):
+                return prom(o2)
             if c["pickNormFirst"] and o2.H == o.H and o2.L == o.L and o2.fast != o.fast:
                 return not o2.fast
             if c["pickLvl"] and o2.lvl != o.lvl:
