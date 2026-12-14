@@ -117,6 +117,10 @@ DEFAULTS = dict(
     # once the fast box is stopped, its ext box (extTier) does. redrawEnd — a box whose position ended comes back
     # (same values, fills 0, unarmed, left edge = now): 1 after 본절/TP2, 2 also after 손절
     promote=False, redrawEnd=0,
+    # ext (12-03 E, v0.9.3 가설): lhWaves n>0 — chart-TF left/right-n pivot highs kept as a descending stack (a higher new high pops
+    # the lower ones); when a pivot low confirms that is the lowest low since the stack's bottom high, every stacked high before it
+    # makes a (high -> that low) wave and boxes (level lhLvl). Rising side symmetric (ascending pivot lows). lhMax N>0: only the N latest.
+    lhWaves=0, lhMax=0, lhLvl=2,
     cascade=0, cascN=10, cascS=3, cascM=1, cascMin=1,
     # ext: cascTent — 잠정 극점: on each level >= 1, while its current leg runs (last confirmed swing = low → up leg), the highest
     # high since that low, once it confirms as a left/right cascS pivot, is a tentative vertex: it fires the leg (boxes, TP leg end,
@@ -528,7 +532,8 @@ class Sim:
         self.killed: list[Box] = []  # boxes removed by killThru (revive candidates)
         self.sPivL: list = []  # S-level confirmed pivots (value, bar index) — for tpWave
         self.sPivH: list = []
-        self.stopWave: set = set()  # (dir, H, L, tier) of boxes stopped out — promote
+        self.stopWave: set = set()
+        self.lhH: list = []; self.lhL: list = []  # lhWaves stacks (value, bar index)  # (dir, H, L, tier) of boxes stopped out — promote
 
     # ---- helpers ----
     def ma52(self):
@@ -723,6 +728,31 @@ class Sim:
         ph = hs[c] if all(hs[c] > hs[j] for j in range(c - n, c)) and all(hs[c] >= hs[j] for j in range(c + 1, i + 1)) else None
         pl = ls[c] if all(ls[c] < ls[j] for j in range(c - n, c)) and all(ls[c] <= ls[j] for j in range(c + 1, i + 1)) else None
         return ph, pl
+
+    def f_lh(self):
+        c = self.cfg
+        n = c["lhWaves"]
+        ph, pl = self.piv(n)
+        cb = self.bi - n
+        N, lvl = c["lhMax"], c["lhLvl"]
+        if ph is not None:
+            while self.lhH and self.lhH[-1][0] <= ph: self.lhH.pop()
+            self.lhH.append((ph, cb))
+        if pl is not None:
+            while self.lhL and self.lhL[-1][0] >= pl: self.lhL.pop()
+            self.lhL.append((pl, cb))
+        evs = []
+        if pl is not None and self.lhH and pl == min(self.ls[self.lhH[0][1]:self.bi + 1]):
+            hs = [x for x in self.lhH if x[1] < cb]
+            evs += [(-1, h, pl, hb, cb) for h, hb in (hs[-N:] if N else hs)]
+        if ph is not None and self.lhL and ph == max(self.hs[self.lhL[0][1]:self.bi + 1]):
+            ls = [x for x in self.lhL if x[1] < cb]
+            evs += [(1, ph, l, cb, lb) for l, lb in (ls[-N:] if N else ls)]
+        for d, H, L, Hb, Lb in evs:
+            for fast in ((False, True) if c["showFast"] else (False,)):
+                b = self.f_spawn(lvl, d, H, L, fast, False)
+                if b is not None:
+                    b.Hb, b.Lb = Hb, Lb
 
     def f_early(self):
         c = self.cfg
@@ -1095,6 +1125,8 @@ class Sim:
             k, nl, H, L, Hb, Lb, rH, rL = self._liveEv.pop(0)
             if k < 3 or c["useXL"]:
                 self.f_onLeg(k, nl, H, L, Hb, Lb, rH, rL)
+        if c["lhWaves"]:
+            self.f_lh()
         if c["earlyPiv"] or c["regen"]:
             self.f_early()
         if c["revivePiv"] and self.killed:
