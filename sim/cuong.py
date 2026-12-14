@@ -105,7 +105,12 @@ DEFAULTS = dict(
     zzBaseRaw=0, zzBaseRawTf=0.0,
     # ext (쿠엉 v0.9.8 설정창): minLoss — boxes whose loss width |mid − SL|/mid < minLoss % are excluded from entry
     # (minLossMode 1: drawn but never filled, 2: not drawn at all); tp1W — TP1 exit weight (no effect on boxes/fills, recorded only)
-    minLoss=0.0, minLossMode=1, tp1W=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
+    minLoss=0.0, minLossMode=1, tp1W=0.0,
+    # ext (쿠엉 12-08 패널 '피벗 좌우 10, 작은 파동 3, 큰 파동 최대 단계 5'): cascade K>0 — wave engine = chart-TF pivots
+    # (left/right cascN) -> K higher steps, each keeping the swing highs/lows of the step below that are more extreme than
+    # cascM same-side neighbours on each side (highs/lows alternate; same side twice -> the more extreme stays).
+    # Levels: 0 = small wave (cascS pivot, not drawn; TP1 via tpWave), 1 = base, 2..K+1 = steps. zigzag/zzBase are bypassed.
+    cascade=0, cascN=10, cascS=3, cascM=1, cascMin=1,  # cascMin: lowest level that draws boxes  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
     tpWave=0,
@@ -363,6 +368,94 @@ class Leg:
         return self
 
 
+class CLeg:
+    """Level state for the cascade engine (same fields the box code reads from Leg)."""
+
+    def __init__(self):
+        self.lastH = self.lastHb = self.lastL = self.lastLb = None
+        self.runMax = self.runMin = self.aMin = self.aMax = None
+        self.zzDir = 0
+        self.zzH = self.zzHb = self.zzL = self.zzLb = None
+        self.pUpL = self.pUpH = self.pDnH = self.pDnL = None
+        self.newLeg, self.legH, self.legL = 0, None, None
+
+
+class Cascade:
+    """Chart-TF pivots (left/right cascN) stacked into cascade higher steps; plus a small-wave pivot level (cascS)."""
+
+    def __init__(self, sim):
+        c = sim.cfg
+        self.sim, self.K, self.m = sim, c["cascade"], c["cascM"]
+        self.legs = [CLeg() for _ in range(self.K + 2)]  # 0 small, 1 base, 2.. steps
+        self.sw = [[] for _ in range(self.K + 2)]
+        self.ev = []
+
+    def _emit(self, k, typ, v, b):
+        lg = self.legs[k]
+        if typ == 1:
+            lg.lastH, lg.lastHb = v, b
+            if lg.lastL is not None and lg.lastLb < b:
+                lg.legH, lg.legL = v, lg.lastL
+                lg.pUpL, lg.pUpH = lg.lastL, v
+                self.ev.append((k, 1, v, lg.lastL, b, lg.lastLb))
+        else:
+            lg.lastL, lg.lastLb = v, b
+            if lg.lastH is not None and lg.lastHb < b:
+                lg.legH, lg.legL = lg.lastH, v
+                lg.pDnH, lg.pDnL = lg.lastH, v
+                self.ev.append((k, -1, lg.lastH, v, lg.lastHb, b))
+
+    def _add(self, k, typ, v, b):
+        lst = self.sw[k]
+        if lst and lst[-1][0] == typ:
+            if (v > lst[-1][1]) if typ == 1 else (v < lst[-1][1]):
+                lst[-1] = (typ, v, b)
+                self._emit(k, typ, v, b)
+            return
+        if lst and ((typ == 1 and v <= lst[-1][1]) or (typ == -1 and v >= lst[-1][1])):
+            return  # a high not above the last low (or low not below the last high) is not a swing
+        lst.append((typ, v, b))
+        self._emit(k, typ, v, b)
+        if 1 <= k < self.K + 1:
+            self._check(k)
+
+    def _check(self, k):
+        lst, m = self.sw[k], self.m
+        e = len(lst) - 1
+        j = e - 2 * m
+        if j - 2 * m < 0:
+            return
+        typ, v, b = lst[j]
+        if typ != lst[e][0]:
+            return
+        left = [lst[j - 2 * i][1] for i in range(1, m + 1)]
+        right = [lst[j + 2 * i][1] for i in range(1, m + 1)]
+        ok = (all(v > x for x in left) and all(v >= x for x in right)) if typ == 1 else \
+             (all(v < x for x in left) and all(v <= x for x in right))
+        if ok:
+            self._add(k + 1, typ, v, b)
+
+    def step(self):
+        s, c = self.sim, self.sim.cfg
+        self.ev = []
+        for k in range(len(self.legs)):
+            self.legs[k].newLeg = 0
+        for lvl, n in ((0, c["cascS"]), (1, c["cascN"])):
+            ph, pl = s.piv(n)
+            cb = s.bi - n
+            if ph is not None and pl is not None:  # both on one bar: order by which side the bar came from
+                first = 1 if (self.sw[lvl] and self.sw[lvl][-1][0] == -1) else -1
+                for t in (first, -first):
+                    self._add(lvl, t, ph if t == 1 else pl, cb)
+            elif ph is not None:
+                self._add(lvl, 1, ph, cb)
+            elif pl is not None:
+                self._add(lvl, -1, pl, cb)
+        for k, nl, H, L, Hb, Lb in self.ev:
+            self.legs[k].newLeg = nl
+        return self.ev
+
+
 class Sim:
     def __init__(self, cfg: dict | None, tf_min: float):
         self.cfg = c = {**DEFAULTS, **(cfg or {})}
@@ -372,7 +465,12 @@ class Sim:
         self.lenL = max(self.lenM + 1, fa(c["lenLi"], 5))
         self.lenX = fa(c["lenXi"], 5)
         self.legs = [Leg(self, n) for n in (self.lenS, self.lenM, self.lenL, self.lenX)]
-        self.act: list[Box | None] = [None] * 24
+        self.casc = None
+        if c["cascade"]:
+            self.casc = Cascade(self)
+            self.legs = self.casc.legs
+        self.NL = max(4, len(self.legs))
+        self.act: list[Box | None] = [None] * (6 * self.NL)
         self.pool: list[Box] = []
         self.pivots: list[float] = []
         self._liveEv, self._liveSeen = [], set()
@@ -482,7 +580,7 @@ class Sim:
         return ov >= -0.1 * w and (ov <= 0 or ov >= self.cfg["ovPct"] / 100.0 * w)
 
     def f_dupOf(self, d, top, bot, exSlot):
-        hit = any(i != exSlot and self.f_ovl(self.act[i], d, top, bot) for i in range(24))
+        hit = any(i != exSlot and self.f_ovl(self.act[i], d, top, bot) for i in range(len(self.act)))
         return hit or any(self.f_ovl(o, d, top, bot) for o in self.pool)
 
     def f_dupPool(self, d, top, bot):
@@ -509,19 +607,20 @@ class Sim:
             n.qual = self.f_qual(n)
             if c["trimBox"] and not fast and n.qual:
                 n.z1 = n.z2 + d * 0.1 * abs(n.z1 - n.z2)
-        slot = lvl + 4 if fast else lvl
-        p, q = self.act[slot + 8], self.act[slot + 16]
+        NL = self.NL
+        slot = lvl + NL if fast else lvl
+        p, q = self.act[slot + 2 * NL], self.act[slot + 4 * NL]
         dupP = p is not None and p.dir == d and p.H == H and p.L == L
         dupQ = q is not None and q.dir == d and q.H == H and q.L == L
         dup = dupP or dupQ
         if dupP and not p.done:
             p.prov = False
             self.pool.append(p)
-            self.act[slot + 8] = None
+            self.act[slot + 2 * NL] = None
         if dupQ and not q.done:
             q.prov = False
             self.pool.append(q)
-            self.act[slot + 16] = None
+            self.act[slot + 4 * NL] = None
         inPool = any(o.dir == d and o.H == H and o.L == L and o.fast == fast for o in self.pool)
         ovl = False
         if n is not None:
@@ -643,7 +742,7 @@ class Sim:
 
     # ---- provisional boxes ----
     def f_provSpawn(self, lvl, d, H, L, fast, base, isRange=False):
-        cslot = lvl + 4 if fast else lvl
+        cslot = lvl + self.NL if fast else lvl
         slot = cslot + base
         old = self.act[slot]
         sameConf = any(o.dir == d and o.H == H and o.L == L and o.fast == fast for o in self.pool)
@@ -684,15 +783,15 @@ class Sim:
         H = lg.runMax if d == 1 else lg.lastH
         L = lg.lastL if d == 1 else lg.runMin
         if H is not None and L is not None:
-            self.f_provSpawn(lvl, d, H, L, False, 8)
+            self.f_provSpawn(lvl, d, H, L, False, 2 * self.NL)
             if c["showFast"]:
-                self.f_provSpawn(lvl, d, H, L, True, 8)
+                self.f_provSpawn(lvl, d, H, L, True, 2 * self.NL)
         H2 = lg.runMax if d == 1 else lg.aMax
         L2 = lg.aMin if d == 1 else lg.runMin
         if H2 is not None and L2 is not None and (H2 - L2) / L2 >= self.minLegEff() / 100:
-            self.f_provSpawn(lvl, -d, H2, L2, False, 16)
+            self.f_provSpawn(lvl, -d, H2, L2, False, 4 * self.NL)
             if c["showFast"]:
-                self.f_provSpawn(lvl, -d, H2, L2, True, 16)
+                self.f_provSpawn(lvl, -d, H2, L2, True, 4 * self.NL)
 
     def f_range(self):
         c = self.cfg
@@ -715,8 +814,9 @@ class Sim:
         rgHb = -(n - 1 - max(j for j, v in enumerate(hs) if v == rgH))
         rgLb = -(n - 1 - max(j for j, v in enumerate(ls) if v == rgL))
         d = -1 if rgLb > rgHb else 1
-        self.f_provSpawn(3, d, rgH, rgL, False, 8, True)
-        for k in (11, 15):
+        NL = self.NL
+        self.f_provSpawn(3, d, rgH, rgL, False, 2 * NL, True)
+        for k in (3 + 2 * NL, 3 + 3 * NL):
             o = self.act[k]
             if o is not None:
                 o.prov = False
@@ -877,6 +977,9 @@ class Sim:
         self.bi += 1
         self.t, self.open, self.high, self.low, self.close = t, o, h, l, cl
         self.ts.append(t); self.hs.append(h); self.ls.append(l); self.cs.append(cl)
+        if self.casc is not None:
+            self._casc_step()
+            return
         zb = c["zzBase"]
         nRaw = c["zzBaseRaw"] if (not c["zzBaseRawTf"] or self.tfMin <= c["zzBaseRawTf"]) else 0
         if zb and self.tfMin < zb and (not c["zzBaseSec"] or self.tfMin < 1):  # ext: zigzag updated only at closes of zb-minute base bars (base-bar high/low)
@@ -946,9 +1049,35 @@ class Sim:
             self.f_prov(3)
         if c["sameEndBig"] == 2:
             self.live()  # removes smaller same-end unfilled boxes before fills
-        for i in range(24):
+        for i in range(len(self.act)):
             self.f_step(self.act[i])
         for b in list(self.pool):  # Pine `for o in pool` iterates a snapshot of size at loop start
+            self.f_step(b)
+        self.pool = [b for b in self.pool if not b.done]
+        if c["onePos"] and self.posSt[0] != 0:
+            alive = any(o is not None and not o.done and o.drawId == self.posSt[0] for o in self.act)
+            alive = alive or any(not o.done and o.drawId == self.posSt[0] for o in self.pool)
+            if not alive:
+                self.posSt = [0, self.bi]
+
+    def _casc_step(self):
+        c = self.cfg
+        ev = self.casc.step()
+        S = self.legs[0]
+        if c["tpWave"]:
+            if S.lastLb is not None and (not self.sPivL or self.sPivL[-1][1] != S.lastLb): self.sPivL.append((S.lastL, S.lastLb))
+            if S.lastHb is not None and (not self.sPivH or self.sPivH[-1][1] != S.lastHb): self.sPivH.append((S.lastH, S.lastHb))
+        for lvl, nl, H, L, Hb, Lb in ev:
+            if lvl == 0 or lvl >= c["cascMin"]:
+                self.f_onLeg(lvl, nl, H, L, Hb, Lb, H, L)
+        if c["revivePiv"] and self.killed:
+            self.f_revive()
+        self.f_range()
+        if c["sameEndBig"] == 2:
+            self.live()
+        for i in range(len(self.act)):
+            self.f_step(self.act[i])
+        for b in list(self.pool):
             self.f_step(b)
         self.pool = [b for b in self.pool if not b.done]
         if c["onePos"] and self.posSt[0] != 0:

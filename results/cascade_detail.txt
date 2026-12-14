@@ -1,0 +1,14 @@
+C5m1 (cascade 5, cascN 10, cascS 3, cascM 1, tpWave 1) verbose, selected rows:
+B1     5  --  p1 f1 m0 want 45775-45450 f0 main          got 45758.7-45450.0 f0 m2 k21 H48250.0/L46045.3 born 12-07 20:40Z
+B2     5  --  p0 f1 m0 want 48442-48171 f0 main          got 49480.3-49101.6 f0 m2 k11 H48750.0/L46045.3 born 12-07 15:20Z
+B3    30  --  p0 f0 m1 want 46517-46297 f3 main          got 45758.7-45450.0 f0 m1 k11 H48250.0/L46045.3 born 12-07 23:00Z
+B4     1  OK  p1 f1 m1 want 45775-45450 f0 main          got 45758.7-45450.0 f0 m1 k31 H48250.0/L46045.3 born 12-07 21:11Z
+B5     5  --  p1 f1 m0 want 45775-45450 f0 main          got 45758.7-45450.0 f0 m2 k21 H48250.0/L46045.3 born 12-07 20:40Z
+B6    15  --  p0 f1 m1 want 46517-46297 f0 main          got 45758.7-45450.0 f0 m1 k11 H48250.0/L46045.3 born 12-07 20:45Z
+B7     1  OK  p1 f1 m1 want 46517-46297 f0 main          got 46517.1-46296.6 f0 m1 k30 H48250.0/L46045.3 born 12-08 16:51Z
+B8     1  --  p0 f0 m1 want 47923-47727 f1 main          got 47731.9-47676.7 f0 m1 k10 H47794.8/L47242.7 born 12-08 18:31Z
+B9     1  --  p1 f1 m0 want 46961-46855 f0 ref           got 46961.3-46855.3 f0 m1 k10 H47794.8/L46734.4 born 12-08 18:18Z
+B10    1  --  p1 f1 m0 want 47732-47677 f0 ref           got 47731.9-47676.7 f0 m1 k10 H47794.8/L47242.7 born 12-08 18:31Z
+A5   30s  --  p0 f1 m1 want 50829-50788 f0 main          got 50964.1-50893.0 f0 m1 k11 H50827.0/L50319.1 born 12-09 15:23Z
+D18  30s  OK  p1 f1 m1 want 46965-46813 f0 main          got 46964.7-46813.0 f0 m1 k30 H47137.6/L45620.9 born 12-11 16:35Z
+(k = level*10 + fast)
