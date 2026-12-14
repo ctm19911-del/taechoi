@@ -392,7 +392,7 @@ class Cascade:
 
     def __init__(self, sim):
         c = sim.cfg
-        self.sim, self.K, self.m = sim, c["cascade"], c["cascM"]
+        self.sim, self.K, self.m = sim, max(0, c["cascade"]), c["cascM"]  # cascade -1 = base pivot layer only (no steps)
         self.legs = [CLeg() for _ in range(self.K + 2)]  # 0 small, 1 base, 2.. steps
         self.sw = [[] for _ in range(self.K + 2)]
         self.ev = []
@@ -626,7 +626,7 @@ class Sim:
         return any(self.f_ovl(o, d, top, bot) for o in self.pool)
 
     def f_qual(self, s: Box):
-        lg = self.legs[s.lvl]
+        lg = self.legs[min(s.lvl, len(self.legs) - 1)]
         pul, puh, pdh, pdl = lg.pUpL, lg.pUpH, lg.pDnH, lg.pDnL
         top, bot = s.top, s.bot
         if s.dir == 1:
@@ -890,7 +890,7 @@ class Sim:
             s.broke = True
         e1, e2, e3 = s.z1, s.mid, s.z2
         if c["tp2Auto"] and not s.prov and not (s.fast and c["fastTpFix"]):
-            lg = self.legs[s.lvl]
+            lg = self.legs[min(s.lvl, len(self.legs) - 1)]  # range box (lvl 3) on a cascade with fewer levels -> top level
             curH, curL = lg.legH, lg.legL
             if c["tpWave"] and s.fills > 0 and not s.tp1Hit and not (c["tpWave"] == 2 and s.fast):
                 i0 = bisect.bisect_left(self.ts, s.born)

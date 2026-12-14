@@ -994,3 +994,11 @@ D2: 14:09:07Z 1시간, fast 박스만(일반 박스·종료 라벨 없음), 왼�
 - 확인된 설정값: v0.9.3(12-03) 범례 위 숫자열, v0.9.8(12-05) 18/5.
 - 2분봉: data/BTCUSDT_2m.csv(1분봉 집계), TF_MIN/TF_FILE에 '2' 추가. 초봉은 12-03 00:00Z부터라 12-03 초 차트 행은 히스토리가 몇 시간뿐(필요하면 12-01~02 초봉을 aggTrades로 추가 — 데이터만).
 - E5~E24 행은 아직 안 들어옴(사용자 메시지에 행 본문 없음).
+
+## 세션 5-49 (12-14) — 초봉 11-26~12-02 추가, E 채점에 cascade 두 가지 추가
+- 사용자: cascade도 E 비교용으로 채점. 범례 'v0.9.3 10 3 786~886 0.01 0.05 5 20,000 …' → 피벗 10 / 작은 3 확인, 여섯 번째 값 5가 '큰 파동 최대 단계'인지는 미확인 → ① 피벗 10/작은 3/단계 5, ② 피벗 10/작은 3/단계 없음(피벗 한 층).
+- 초봉: 범례 계산 봉 수 20,000(30초면 약 6.9일) → **11-26~12-02 aggTrades 추가**(sim/fetch_sec_add.py: 기존 1s 파일에 날짜를 합치고 10s/15s/30s 다시 만듦). 이제 초봉 11-26 00:00Z~12-11. data/BTCUSDT_1s.csv 72MB(GitHub 100MB 한도 안).
+- **회귀(히스토리가 길어져도)**: results/regress_sec1126.txt — BEST B9 A11 C2 D0, EXP B9 A11 C6 D1, EXP+묶음 B9 A14 C6 D4, regenHL1 같음, cascade① B3 A10 C1 D1(15행 그대로), v0.9.8 B0 A5 C1 D0. **전부 변화 없음.** cascade② B1 A5 C1 D0.
+- cuong.py: `cascade -1` = 단계 없음(기본 피벗 한 층, K=0). 레벨이 적은 cascade에서 구간 박스(lvl 3)는 맨 위 레벨을 씀(f_step tp2Auto·f_qual; 레벨 4개 이상이면 기존과 같음).
+- d38_escore.py 설정: cascade①(F + cascade 5), cascade②(F + cascade −1), v0.9.8(18/5), BEST, EXP, EXP+묶음, EXP+묶음+regenHL1. F = cascade 15행 구성(CB + killThru 1 + range auto + tpWave 0, fast 켬).
+- E5~E24 행은 아직 안 들어옴.

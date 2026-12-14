@@ -5,7 +5,8 @@ import sys, json; sys.path.insert(0, "/home/user/cuong/sim")
 from startexp import BEST, EXP; from score import evaluate, read
 BUNDLE = {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzRetM": 0.618, "zzRetOr": True, "zzRetMin": 0.435, "minLegSecK": 0.56}
 V098 = {**BEST, "useZigzag": False, "autoLen": False, "zzBase": 0, "lenSi": 5, "lenMi": 18, "lenLi": 10**7, "useXL": False, "tpWave": 1}  # v0.9.8 설정창: 피벗 18 / 작은 파동 5 (minLoss 0.25는 BEST에 있음)
-CFGS = {"v0.9.8(18/5)": V098, "BEST": BEST, "EXP": EXP, "EXP+묶음": {**EXP, **BUNDLE}, "EXP+묶음+regenHL1": {**EXP, **BUNDLE, "regenHL": 1}}
+from d43_tent import F as CF  # cascade 15행 구성(CB + killThru 1 + range auto + tpWave 0, fast 켬)
+CFGS = {"cascade①(10/3/단계5)": {**CF, "cascade": 5}, "cascade②(10/3/단계없음)": {**CF, "cascade": -1}, "v0.9.8(18/5)": V098, "BEST": BEST, "EXP": EXP, "EXP+묶음": {**EXP, **BUNDLE}, "EXP+묶음+regenHL1": {**EXP, **BUNDLE, "regenHL": 1}}
 old = {r["id"] for r in read("samples.csv") if r["id"].startswith("E") and "구버전" in r["notes"]}
 def run(name):
     import io, contextlib
