@@ -110,6 +110,9 @@ DEFAULTS = dict(
     # (left/right cascN) -> K higher steps, each keeping the swing highs/lows of the step below that are more extreme than
     # cascM same-side neighbours on each side (highs/lows alternate; same side twice -> the more extreme stays).
     # Levels: 0 = small wave (cascS pivot, not drawn; TP1 via tpWave), 1 = base, 2..K+1 = steps. zigzag/zzBase are bypassed.
+    # ext (cascade 계열 표시): pickLvl — unfilled boxes rank by level first (higher level ahead), then distance to price;
+    # pickNormFirst — within one wave (same dir/H/L) the normal box ranks ahead of the fast box
+    pickLvl=False, pickNormFirst=False,
     cascade=0, cascN=10, cascS=3, cascM=1, cascMin=1,  # cascMin: lowest level that draws boxes  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
@@ -1118,9 +1121,14 @@ class Sim:
             zlo, zhi = (posS.bot, posS.sl0) if posS.dir == -1 else (posS.sl0, posS.top)
             keep = [o for o in lv if not (o.fills == 0 and o.dir == posS.dir and o.bot < zhi and o.top > zlo)]
             posIdx = keep.index(posS); lv = keep
+        def ahead(o2, o):
+            if c["pickNormFirst"] and o2.H == o.H and o2.L == o.L and o2.fast != o.fast:
+                return not o2.fast
+            if c["pickLvl"] and o2.lvl != o.lvl:
+                return o2.lvl > o.lvl
+            return abs(self.close - (o2.z1 + o2.z2) / 2) < abs(self.close - (o.z1 + o.z2) / 2)
         for i, o in enumerate(lv):
-            my = abs(self.close - (o.z1 + o.z2) / 2)
-            rank = sum(1 for o2 in lv if o2.dir == o.dir and o2.fills == 0 and abs(self.close - (o2.z1 + o2.z2) / 2) < my)
+            rank = sum(1 for o2 in lv if o2 is not o and o2.dir == o.dir and o2.fills == 0 and ahead(o2, o))
             pg = c["posGray"]
             if posS is None or (o.fills == 0 and (pg == 0 or (pg == 1 and posS.dir != o.dir))):
                 mode = 1 if rank < c["maxShow"] else 0
