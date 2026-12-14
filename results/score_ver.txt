@@ -1,0 +1,15 @@
+설정                             신버전          구버전C        v0.9.8        v0.9.3   묶음별(B/A/C/D/E)   aux
+BEST                         20/58          2/14           0/4          3/20   B9/10 A11/29 C2/14 D0/19 E3/24   6/9
+EXP                          21/58          6/14           0/4          4/20   B9/10 A11/29 C6/14 D1/19 E4/24   6/9
+EXP+묶음                       27/58          6/14           0/4          4/20   B9/10 A14/29 C6/14 D4/19 E4/24   6/9
+EXP+묶음+regenHL1              27/58          6/14           0/4          4/20   B9/10 A14/29 C6/14 D4/19 E4/24   6/9
+v098                          5/58          1/14           0/4          4/20   B0/10 A5/29 C1/14 D0/19 E4/24   3/9
+cascade1                     14/58          1/14           0/4          5/20   B3/10 A10/29 C1/14 D1/19 E5/24   1/9
+cascade2                      6/58          1/14           0/4          5/20   B1/10 A5/29 C1/14 D0/19 E5/24   3/9
+-- BEST 맞은 행: B1 B2 B3 B4 B5 B7 B8 B9 B10 A1 A2 A4 A9 A12 A15 A19 A20 A23 A24 A30 C3 C15 E20 E22 E23
+-- EXP 맞은 행: B1 B2 B3 B4 B5 B7 B8 B9 B10 A1 A2 A4 A9 A12 A15 A19 A20 A23 A24 A30 C3 C8 C12 C14 C16 C17 D3 E5 E8 E22 E23
+-- EXP+묶음 맞은 행: B1 B2 B3 B4 B5 B7 B8 B9 B10 A1 A2 A4 A5 A7 A8 A9 A12 A15 A19 A20 A23 A24 A30 C3 C8 C12 C14 C16 C17 D3 D12 D20 D22 E5 E8 E22 E23
+-- EXP+묶음+regenHL1 맞은 행: B1 B2 B3 B4 B5 B7 B8 B9 B10 A1 A2 A4 A5 A7 A8 A9 A12 A15 A19 A20 A23 A24 A30 C3 C8 C12 C14 C16 C17 D3 D12 D20 D22 E5 E8 E22 E23
+-- v098 맞은 행: A1 A12 A19 A23 A24 C3 E18 E20 E22 E23
+-- cascade1 맞은 행: B3 B9 B10 A1 A2 A9 A12 A15 A19 A20 A23 A24 A30 C3 D18 E9 E10 E20 E22 E23
+-- cascade2 맞은 행: B3 A1 A12 A19 A23 A24 C3 E9 E10 E20 E22 E23
