@@ -113,7 +113,11 @@ DEFAULTS = dict(
     # ext (cascade 계열 표시): pickLvl — unfilled boxes rank by level first (higher level ahead), then distance to price;
     # pickNormFirst — within one wave (same dir/H/L) the normal box ranks ahead of the fast box
     pickLvl=False, pickNormFirst=False,
-    cascade=0, cascN=10, cascS=3, cascM=1, cascMin=1,  # cascMin: lowest level that draws boxes  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
+    cascade=0, cascN=10, cascS=3, cascM=1, cascMin=1,
+    # ext: cascTent — 잠정 극점: on each level >= 1, while its current leg runs (last confirmed swing = low → up leg), the highest
+    # high since that low, once it confirms as a left/right cascS pivot, is a tentative vertex: it fires the leg (boxes, TP leg end,
+    # breakeven) before the level's own pivot confirms; a more extreme one replaces it (unfilled boxes of the old one removed)
+    cascTent=False,  # cascMin: lowest level that draws boxes  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
     tpWave=0,
@@ -392,6 +396,8 @@ class Cascade:
         self.legs = [CLeg() for _ in range(self.K + 2)]  # 0 small, 1 base, 2.. steps
         self.sw = [[] for _ in range(self.K + 2)]
         self.ev = []
+        self.tent = [None] * (self.K + 2)  # (typ, v, b, other end)
+        self.kill = []  # (lvl, dir, H, L) of replaced tentative waves
 
     def _emit(self, k, typ, v, b):
         lg = self.legs[k]
@@ -410,6 +416,11 @@ class Cascade:
 
     def _add(self, k, typ, v, b):
         lst = self.sw[k]
+        t = self.tent[k]
+        if t is not None and k >= 1:
+            if t[0] == typ and t[1] != v:  # the real vertex differs from the tentative one
+                self.kill.append((k, typ, t[1], t[3]) if typ == 1 else (k, typ, t[3], t[1]))
+            self.tent[k] = None
         if lst and lst[-1][0] == typ:
             if (v > lst[-1][1]) if typ == 1 else (v < lst[-1][1]):
                 lst[-1] = (typ, v, b)
@@ -454,6 +465,31 @@ class Cascade:
                 self._add(lvl, 1, ph, cb)
             elif pl is not None:
                 self._add(lvl, -1, pl, cb)
+        if c["cascTent"]:
+            n = c["cascS"]
+            ph, pl = s.piv(n)
+            cb = s.bi - n
+            for k in range(1, len(self.legs)):
+                lst, lg = self.sw[k], self.legs[k]
+                if not lst:
+                    continue
+                typ, v0, b0 = lst[-1]
+                if typ == -1 and ph is not None and ph > v0 and ph == max(s.hs[b0:s.bi + 1]):
+                    t = self.tent[k]
+                    if t is None or ph > t[1]:
+                        if t is not None:
+                            self.kill.append((k, 1, t[1], v0))
+                        self.tent[k] = (1, ph, cb, v0)
+                        lg.legH, lg.legL, lg.pUpL, lg.pUpH = ph, v0, v0, ph
+                        self.ev.append((k, 1, ph, v0, cb, b0))
+                if typ == 1 and pl is not None and pl < v0 and pl == min(s.ls[b0:s.bi + 1]):
+                    t = self.tent[k]
+                    if t is None or pl < t[1]:
+                        if t is not None:
+                            self.kill.append((k, -1, v0, t[1]))
+                        self.tent[k] = (-1, pl, cb, v0)
+                        lg.legH, lg.legL, lg.pDnH, lg.pDnL = v0, pl, v0, pl
+                        self.ev.append((k, -1, v0, pl, b0, cb))
         for k, nl, H, L, Hb, Lb in self.ev:
             self.legs[k].newLeg = nl
         return self.ev
@@ -1066,6 +1102,11 @@ class Sim:
     def _casc_step(self):
         c = self.cfg
         ev = self.casc.step()
+        for k, d, H, L in self.casc.kill:  # replaced tentative vertex: its unfilled boxes go
+            for o in self.pool:
+                if not o.done and o.fills == 0 and o.lvl == k and o.dir == d and o.H == H and o.L == L:
+                    o.done = True
+        self.casc.kill = []
         S = self.legs[0]
         if c["tpWave"]:
             if S.lastLb is not None and (not self.sPivL or self.sPivL[-1][1] != S.lastLb): self.sPivL.append((S.lastL, S.lastLb))
