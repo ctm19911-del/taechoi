@@ -1,0 +1,6 @@
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzRetM": 0.618, "zzRetOr": true, "zzRetMin": 0.435} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '4/19'} 
+     D12 O 46331.7-46306.5 f0 m1 k10 H46360.5/L46108.1 born 12-11 15:27Z | want 46332-46306 f0 main
+     D22 O 47113.5-47050.6 f0 m2 k11 H46992.2/L46542.8 born 12-11 16:17Z | want 47114-4705x f0 ref
+EXP {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzRetM": 0.618, "zzRetOr": true, "zzRetMin": 0.435, "zzRetAll": true} {'B': '9/10', 'A': '13/29', 'C': '6/14', 'D': '4/19'}  +[] -[]
+     D12 O 46331.7-46306.5 f0 m1 k10 H46360.5/L46108.1 born 12-11 15:27Z | want 46332-46306 f0 main
+     D22 O 47113.5-47050.6 f0 m2 k11 H46992.2/L46542.8 born 12-11 16:17Z | want 47114-4705x f0 ref

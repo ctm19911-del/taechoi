@@ -1,5 +1,5 @@
 """D20 (15:53 fast 46592-46625) formal score: minLegSecK comparison on the candidate bundle; shows D20-D22 rows."""
-import sys, json; sys.path.insert(0, "/home/user/cuong/sim")
+import sys, json, os; sys.path.insert(0, "/home/user/cuong/sim")
 from startexp import EXP; from score import evaluate
 prev = None
 for x in [json.loads(a) for a in sys.argv[1:]]:
@@ -11,4 +11,4 @@ for x in [json.loads(a) for a in sys.argv[1:]]:
     if prev is None: prev = ok
     print("EXP", json.dumps(x), {k: f"{sum(r['all'] for r in v)}/{len(v)}" for k, v in g.items()}, diff, flush=True)
     for r in res:
-        if r["id"] in ("D12", "D20", "D21", "D22"): print("    ", r["id"], "O" if r["all"] else "x", r["got"], "| want", r["want"], flush=True)
+        if r["id"] in os.environ.get("ROWS", "D12,D20,D21,D22").split(","): print("    ", r["id"], "O" if r["all"] else "x", r["got"], "| want", r["want"], flush=True)

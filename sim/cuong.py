@@ -94,7 +94,9 @@ DEFAULTS = dict(
     # ext: zzBaseLive — realtime emulation: inside a forming base bar, step base-mode levels on the partial base bar (then roll back);
     # a new leg found intrabar fires its boxes at once (as request.security on an unconfirmed bar would)
     zzBaseLive=False,
-    zzRetM=0.0,  # ext: seconds charts, M level: a reversal also needs the counter move >= zzRetM × the current leg's size
+    posZoneHide=False,
+    zzRetM=0.0, zzRetOr=False, zzRetMin=0.2, zzRetAll=False,  # zzRetOr: reverse if (move >= zzDev%) OR (move >= zzRetM × current leg AND move >= zzRetMin%); zzRetAll: M level on every TF
+     # ext: seconds charts, M level: a reversal also needs the counter move >= zzRetM × the current leg's size
     zzDevMSecK=0.0,  # ext: seconds charts M reversal % = zzDevM × tfMin^k (all tf < 1)
     zzDevMSec=0.0,  # ext: M-level reversal % on seconds charts (<= zzBaseRawTf if set); 0 = zzDevM
     zzBaseRaw=0, zzBaseRawTf=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
@@ -220,7 +222,8 @@ class Leg:
             zzDev = c["zzDevM"] * s.tfMin ** c["zzDevMSecK"] / 100
         if c["zzScale"] and s.tfMin > 15 and (not c["zzScaleX"] or L == s.lenX):  # ext: reversal % grows with TF above 15m
             zzDev *= (s.tfMin / 15.0) ** c["zzScale"]
-        rk = c["zzRetM"] if (c["zzRetM"] and L == s.lenM and s.tfMin < 1) else 0.0
+        rk = c["zzRetM"] if (c["zzRetM"] and L == s.lenM and (s.tfMin < 1 or c["zzRetAll"])) else 0.0
+        ror, rmin = c["zzRetOr"], c["zzRetMin"] / 100
         zz = c["useZigzag"]
         if c["useCascade"]:
             raise NotImplementedError("useCascade not ported")
@@ -252,7 +255,10 @@ class Leg:
                     self.eL, self.eLb = low, i
                 ext = c["zzRevExt"] and self.eL is not None
                 lowX, lowXb = (self.eL, self.eLb) if ext else (low, i)
-                if lowX <= self.zzH * (1 - zzDev) and i - self.zzHb >= mb and (not rk or self.lastL is None or self.zzH - lowX >= rk * (self.zzH - self.lastL)):
+                rcD = rk and self.lastL is not None and self.zzH - lowX >= rk * (self.zzH - self.lastL)
+                pD = lowX <= self.zzH * (1 - zzDev)
+                okD = (pD or (rcD and lowX <= self.zzH * (1 - rmin))) if (rk and ror) else (pD and (not rk or self.lastL is None or rcD))
+                if okD and i - self.zzHb >= mb:
                     self.lastH, self.lastHb = self.zzH, self.zzHb
                     newLeg = 1
                     self.zzDir = -1
@@ -269,7 +275,10 @@ class Leg:
                     self.eH, self.eHb = high, i
                 ext = c["zzRevExt"] and self.eH is not None
                 highX, highXb = (self.eH, self.eHb) if ext else (high, i)
-                if highX >= self.zzL * (1 + zzDev) and i - self.zzLb >= mb and (not rk or self.lastH is None or highX - self.zzL >= rk * (self.lastH - self.zzL)):
+                rcU = rk and self.lastH is not None and highX - self.zzL >= rk * (self.lastH - self.zzL)
+                pU = highX >= self.zzL * (1 + zzDev)
+                okU = (pU or (rcU and highX >= self.zzL * (1 + rmin))) if (rk and ror) else (pU and (not rk or self.lastH is None or rcU))
+                if okU and i - self.zzLb >= mb:
                     self.lastL, self.lastLb = self.zzL, self.zzLb
                     newLeg = -1
                     self.zzDir = 1
@@ -953,6 +962,10 @@ class Sim:
         for i, o in enumerate(lv):
             if o.fills > 0 and (posS is None or nz(o.fillBar, -1) >= nz(posS.fillBar, -1)):
                 posS, posIdx = o, i
+        if c["posZoneHide"] and posS is not None:  # ext: hide unfilled same-dir boxes lying inside the open position's box..SL range
+            zlo, zhi = (posS.bot, posS.sl0) if posS.dir == -1 else (posS.sl0, posS.top)
+            keep = [o for o in lv if not (o.fills == 0 and o.dir == posS.dir and o.bot < zhi and o.top > zlo)]
+            posIdx = keep.index(posS); lv = keep
         for i, o in enumerate(lv):
             my = abs(self.close - (o.z1 + o.z2) / 2)
             rank = sum(1 for o2 in lv if o2.dir == o.dir and o2.fills == 0 and abs(self.close - (o2.z1 + o2.z2) / 2) < my)

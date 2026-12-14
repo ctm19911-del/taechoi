@@ -7,7 +7,7 @@ rows = {r["id"]: r for r in read("samples.csv")}
 LOADS = {"16:22": (["D16", "D22"], ["2026-12-11T16:22:15Z", "2026-12-11T16:22:30Z"]),
          "16:31": (["D17", "D21"], ["2026-12-11T16:31:15Z", "2026-12-11T16:31:30Z"])}
 B = {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "zzDevMSecK": 0.1, "minLegSecK": 0.5}
-CFGS = {k: v for k, v in {"묶음+ret0.618": {**B, "zzRetM": 0.618}, "묶음+ret0.618+live2": {**B, "zzRetM": 0.618, "zzBaseLive": 2}}.items()}
+CFGS = {"묶음OR": {"zzBaseRaw": 2, "zzBaseRawTf": 0.25, "minLegSecK": 0.5, "zzRetM": 0.618, "zzRetOr": True, "zzRetMin": 0.435}}
 for name, x in CFGS.items():
     print("==", name, flush=True)
     for ld, (ids, lts) in LOADS.items():
