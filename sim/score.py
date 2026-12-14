@@ -26,6 +26,8 @@ def parse_tf(raw):
     tf = raw.replace("?", "").strip()
     if re.fullmatch(r"\d+m", tf):  # '1m' -> '1' (minute TFs are bare numbers)
         tf = tf[:-1]
+    if re.fullmatch(r"\d+h", tf):  # '1h' -> '60'
+        tf = str(int(tf[:-1]) * 60)
     if tf.upper() in ("1D", "D"):
         tf = "1D"
     return tf, unc
@@ -96,7 +98,7 @@ def evaluate(cfg, verbose=False, start=None):
     for r in read("samples.csv"):
         tf, unc = parse_tf(r["tf"])
         sym = symbol_of(r)
-        if not tf or tf not in TF_MIN or sym is None or "replay" in r["notes"].lower() or r["fills"] == "":
+        if not tf or tf not in TF_MIN or sym is None or "replay" in r["notes"].lower() or (r["fills"] == "" and r["dir"] != "none"):
             continue
         rows.append({**r, "tf": tf, "unc": unc, "sym": sym})
     aux = [{**a, "sym": "BTCUSDT"} for a in read("samples_aux.csv")]
@@ -115,6 +117,16 @@ def evaluate(cfg, verbose=False, start=None):
     for r in rows:
         sim = sims[(r["tf"], r["sym"], ms(r["screen_utc"]))]
         snap = sim.snapshot()
+        refOpt = "on" if r["broadcast"] in refOn else "maybe_off"
+        if r["dir"] == "none":  # screen shows no box at all (within the stated range 'a.bk~c.dk', if any)
+            mr = re.search(r"([\d.]+)k~([\d.]+)k", r["notes"])
+            lo, hi = (float(mr.group(1)) * 1000, float(mr.group(2)) * 1000) if mr else (-1e18, 1e18)
+            vis = [c for c in snap["shown"] if (c["mode"] == 1 or (c["mode"] == 2 and refOpt == "on")) and c["bot"] <= hi and c["top"] >= lo]
+            ok = not vis
+            res.append(dict(refOpt=refOpt, id=r["id"], tf=r["tf"], unc=r["unc"], price=ok, fills=ok, mode=ok, all=ok, text=None,
+                            got=", ".join(f"{c['top']:.1f}-{c['bot']:.1f} d{c['dir']} f{c['fills']} m{c['mode']}" for c in vis) or None,
+                            want=f"박스 없음 {lo:.0f}~{hi:.0f}" if mr else "박스 없음"))
+            continue
         d = 1 if r["dir"] == "long" else -1
         o = snap[r["dir"]]
         for c in snap["shown"]:  # prefer a shown box of this direction at the sampled price
@@ -127,7 +139,6 @@ def evaluate(cfg, verbose=False, start=None):
         if o:
             price = abs(o["top"] - px(r["top"])[0]) <= px(r["top"])[1] and (not r["bottom"] or abs(o["bot"] - px(r["bottom"])[0]) <= px(r["bottom"])[1])
             fills = r["fills"] == "" or o["fills"] == int(r["fills"])
-        refOpt = "on" if r["broadcast"] in refOn else "maybe_off"
         inPos = any(c["fills"] > 0 for c in snap["shown"])
         if want_mode == 0:
             price = fills = o is None
