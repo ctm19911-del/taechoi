@@ -102,7 +102,10 @@ DEFAULTS = dict(
      # ext: seconds charts, M level: a reversal also needs the counter move >= zzRetM × the current leg's size
     zzDevMSecK=0.0,  # ext: seconds charts M reversal % = zzDevM × tfMin^k (all tf < 1)
     zzDevMSec=0.0,  # ext: M-level reversal % on seconds charts (<= zzBaseRawTf if set); 0 = zzDevM
-    zzBaseRaw=0, zzBaseRawTf=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
+    zzBaseRaw=0, zzBaseRawTf=0.0,
+    # ext (쿠엉 v0.9.8 설정창): minLoss — boxes whose loss width |mid − SL|/mid < minLoss % are excluded from entry
+    # (minLossMode 1: drawn but never filled, 2: not drawn at all); tp1W — TP1 exit weight (no effect on boxes/fills, recorded only)
+    minLoss=0.0, minLossMode=1, tp1W=0.0,  # zzBaseRawTf: apply zzBaseRaw only when tfMin <= this (0 = all)
     # ext: tpWave — after the first fill (before TP1), the TP leg end is the latest S-level pivot (short: low, long: high)
     # made before the reaction extreme since the box was born and not broken since; 0 = off (Pine tp2Auto on the box level), 2 = normal boxes only
     tpWave=0,
@@ -438,6 +441,8 @@ class Sim:
         tp1 = base0 + c["tp1Ratio"] * (legEnd - base0)
         tp2 = (base0 + c["tp2Ratio"] * (legEnd - base0)) * (1 - d * ((c["tpFrontS"] if useMid else c["tpFront"]) / 100))
         rr = abs(tp1 - mid) / max(abs(mid - sl), MINTICK)
+        if c["minLoss"] and c["minLossMode"] == 2 and abs(mid - sl) / mid * 100 < c["minLoss"]:
+            return None
         ma = self.ma52()
         trend = "순추세" if ma is not None and ((d == 1 and self.close > ma) or (d == -1 and self.close < ma)) else "역추세"
         return Box(dir=d, lvl=lvl, H=H, L=L, z1=z1, z2=z2, mid=mid, sl=sl, tp1=tp1, tp2=tp2, rr=rr,
@@ -774,6 +779,8 @@ class Sim:
                     s.tp2 = ntp2
         before = s.fills
         allowed = (not c["onePos"]) or s.fills > 0 or (self.posSt[0] == 0 and self.bi > self.posSt[1] + c["posCool"])
+        if c["minLoss"] and c["minLossMode"] == 1 and s.fills == 0 and s.lossPct() < c["minLoss"]:
+            allowed = False
         canFill = allowed and ((not c["useArm"]) or s.armed or s.fills > 0)
         if canFill:
             if s.dir == 1:
