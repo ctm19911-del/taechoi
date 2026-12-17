@@ -89,13 +89,14 @@ useHtf = input.bool(false, "상위 TF 파동 박스 표시 (실험)", group="검
 htf1 = input.timeframe("D", "상위 TF 1 (차트 TF 이하면 끔)", group="검증")
 htf2 = input.timeframe("D", "상위 TF 2 (차트 TF 이하면 끔)", group="검증")
 htf3 = input.timeframe("D", "상위 TF 3 (차트 TF 이하면 끔)", group="검증")
-htfDev = input.float(0.5, "상위 TF 지그재그 반전(%)", step=0.1, group="검증") / 100
+// v101: 상위 TF 파동은 그 TF 차트와 같은 지그재그(M/L/X 반전 in_12~14, 최소 봉 in_15, X는 in_4 켤 때)로 계산. in_69는 검증 출력용 필터로 바뀜
+htfOut = input.int(0, "상위 TF 검증 출력: 이 TF(분)만 (0 = 전부, 일봉 1440)", minval=0, group="검증")
 
 ma52 = ta.sma(close, 52)
 bdTf = timeframe.in_seconds(bigTf) > timeframe.in_seconds() ? bigTf : timeframe.period
 [bdC, bdM] = request.security(syminfo.tickerid, bdTf, [close, ta.sma(close, 20)], lookahead=barmerge.lookahead_off)
 bigDir = na(bdM) ? 0 : bdC > bdM ? 1 : -1
-var array<bool> htfFlag = array.new_bool(1, false)
+var array<int> htfFlag = array.new_int(1, 0)
 
 type Setup
     int    dir
@@ -136,6 +137,7 @@ type Setup
     int endBar = na
     int nt = 0
     bool htf = false
+    int htfMin = 0
 
 f_fmt(float x) => str.tostring(math.round(x))
 f_side(int d) => d == 1 ? "롱" : "숏"
@@ -572,7 +574,8 @@ f_spawn(int lvl, int dir, float H, float L, bool fast, bool ext) =>
         Setup n = f_make(dir, lvl, H, L, fast, ext)
         if not na(n)
             n.qual := f_qual(n)
-            n.htf := htfFlag.get(0)
+            n.htf := htfFlag.get(0) > 0
+            n.htfMin := htfFlag.get(0)
             if trimBox and not fast and n.qual
                 n.z1 := n.z2 + dir * 0.1 * math.abs(n.z1 - n.z2)
         slot = fast ? lvl + 4 : lvl
@@ -650,68 +653,80 @@ else
 if useXL
     f_onLeg(3, nX, ghX, glX, hbX, lbX, hX, lX)
 
-// v100 [2]: 상위 TF 지그재그 (현재 TF 지그재그와 같은 규칙, 반전 htfDev). [마지막 확정 파동 방향, H, L]
-f_zzHtf(float dev) =>
-    var int zd = 0
-    var float zH = na
-    var int zHb = na
-    var float zL = na
-    var int zLb = na
-    var float zlH = na
-    var float zlL = na
+// v101 [2]: 상위 TF 지그재그 — f_leg 지그재그와 같은 규칙(레벨별 반전값, 최소 봉). [마지막 확정 파동 방향, H, L]
+f_zzLv(float dev) =>
+    var int zzDir = 0
+    var float zzH = na
+    var int zzHb = na
+    var float zzL = na
+    var int zzLb = na
+    var float lastH = na
+    var float lastL = na
     var int legD = 0
-    if na(zH)
-        zH := high
-        zHb := bar_index
-        zL := low
-        zLb := bar_index
-    else if zd == 0
-        if high > zH
-            zH := high
-            zHb := bar_index
-        if low < zL
-            zL := low
-            zLb := bar_index
-        if high >= zL * (1 + dev) and bar_index - zLb >= zzMinBars
-            zd := 1
-            zlL := zL
-        else if low <= zH * (1 - dev) and bar_index - zHb >= zzMinBars
-            zd := -1
-            zlH := zH
-    else if zd == 1
-        if high > zH
-            zH := high
-            zHb := bar_index
-        if low <= zH * (1 - dev) and bar_index - zHb >= zzMinBars
-            zlH := zH
+    if zzDir == 0
+        if na(zzH)
+            zzH := high
+            zzHb := bar_index
+            zzL := low
+            zzLb := bar_index
+        else
+            if high > zzH
+                zzH := high
+                zzHb := bar_index
+        if low < zzL
+            zzL := low
+            zzLb := bar_index
+            if high >= zzL * (1 + dev) and bar_index - zzLb >= zzMinBars
+                zzDir := 1
+                lastL := zzL
+            else if low <= zzH * (1 - dev) and bar_index - zzHb >= zzMinBars
+                zzDir := -1
+                lastH := zzH
+    else if zzDir == 1
+        if high > zzH
+            zzH := high
+            zzHb := bar_index
+        if low <= zzH * (1 - dev) and bar_index - zzHb >= zzMinBars
+            lastH := zzH
             legD := 1
-            zd := -1
-            zL := low
-            zLb := bar_index
+            zzDir := -1
+            zzL := low
+            zzLb := bar_index
     else
-        if low < zL
-            zL := low
-            zLb := bar_index
-        if high >= zL * (1 + dev) and bar_index - zLb >= zzMinBars
-            zlL := zL
+        if low < zzL
+            zzL := low
+            zzLb := bar_index
+        if high >= zzL * (1 + dev) and bar_index - zzLb >= zzMinBars
+            lastL := zzL
             legD := -1
-            zd := 1
-            zH := high
-            zHb := bar_index
-    [legD, zlH, zlL]
-[hd1, hH1, hL1] = request.security(syminfo.tickerid, htf1, f_zzHtf(htfDev), lookahead=barmerge.lookahead_off)
-[hd2, hH2, hL2] = request.security(syminfo.tickerid, htf2, f_zzHtf(htfDev), lookahead=barmerge.lookahead_off)
-[hd3, hH3, hL3] = request.security(syminfo.tickerid, htf3, f_zzHtf(htfDev), lookahead=barmerge.lookahead_off)
-f_htfLeg(string tf, int d, float H, float L, float pH, float pL) =>
-    if useHtf and timeframe.in_seconds(tf) > timeframe.in_seconds() and d != 0 and not na(H) and not na(L) and (H != pH or L != pL)
-        htfFlag.set(0, true)
-        f_onLeg(1, d, H, L, int(na), int(na), H, L)
-        htfFlag.set(0, false)
+            zzDir := 1
+            zzH := high
+            zzHb := bar_index
+    [legD, lastH, lastL]
+f_zz3() =>
+    [d1, h1, l1] = f_zzLv(zzDevM)
+    [d2, h2, l2] = f_zzLv(zzDevL)
+    [d3, h3, l3] = f_zzLv(zzDevX)
+    [d1, h1, l1, d2, h2, l2, d3, h3, l3]
+[a1d, a1h, a1l, a2d, a2h, a2l, a3d, a3h, a3l] = request.security(syminfo.tickerid, htf1, f_zz3(), lookahead=barmerge.lookahead_off)
+[b1d, b1h, b1l, b2d, b2h, b2l, b3d, b3h, b3l] = request.security(syminfo.tickerid, htf2, f_zz3(), lookahead=barmerge.lookahead_off)
+[c1d, c1h, c1l, c2d, c2h, c2l, c3d, c3h, c3l] = request.security(syminfo.tickerid, htf3, f_zz3(), lookahead=barmerge.lookahead_off)
+f_htfLeg(string tf, int lvl, int d, float H, float L, float pH, float pL) =>
+    if useHtf and timeframe.in_seconds(tf) > timeframe.in_seconds() and (lvl < 3 or useXL) and d != 0 and not na(H) and not na(L) and (H != pH or L != pL)
+        htfFlag.set(0, int(timeframe.in_seconds(tf) / 60))
+        f_onLeg(lvl, d, H, L, int(na), int(na), H, L)
+        htfFlag.set(0, 0)
     int _h = 0
     _h
-f_htfLeg(htf1, hd1, hH1, hL1, hH1[1], hL1[1])
-f_htfLeg(htf2, hd2, hH2, hL2, hH2[1], hL2[1])
-f_htfLeg(htf3, hd3, hH3, hL3, hH3[1], hL3[1])
+f_htfLeg(htf1, 1, a1d, a1h, a1l, a1h[1], a1l[1])
+f_htfLeg(htf1, 2, a2d, a2h, a2l, a2h[1], a2l[1])
+f_htfLeg(htf1, 3, a3d, a3h, a3l, a3h[1], a3l[1])
+f_htfLeg(htf2, 1, b1d, b1h, b1l, b1h[1], b1l[1])
+f_htfLeg(htf2, 2, b2d, b2h, b2l, b2h[1], b2l[1])
+f_htfLeg(htf2, 3, b3d, b3h, b3l, b3h[1], b3l[1])
+f_htfLeg(htf3, 1, c1d, c1h, c1l, c1h[1], c1l[1])
+f_htfLeg(htf3, 2, c2d, c2h, c2l, c2h[1], c2l[1])
+f_htfLeg(htf3, 3, c3d, c3h, c3l, c3h[1], c3l[1])
 
 // v96: 제거된 박스 되살리기 — 박스 바깥(롱은 상단 위, 숏은 하단 아래) 스윙이 revivePiv 피벗으로 확정되면 같은 파동 박스를 새로 만든다(체결·무장 초기화). 그 사이 파동 끝(L/H)이 깨지면 후보에서 뺀다
 rvLen = math.max(revivePiv, 1)
@@ -1147,6 +1162,51 @@ if snapT > 0 and time == snapT
             for j = 0 to 11
                 sv.set(k + j, na)
             sv.set(27 + si, na)
+// v101: 상위 TF 박스 검증 출력 (표시 여부와 무관, 살아 있는 상위 TF 박스 중 방향별 종가에 가장 가까운 것). [상단, 하단, SL, 체결, 종류, H, L, TF분, 개수]
+var float[] hv = array.new_float(18, na)
+if snapT > 0 and time == snapT
+    for si = 0 to 1
+        int dd = si == 0 ? 1 : -1
+        Setup best = na
+        int cntH = 0
+        if pool.size() > 0
+            for o in pool
+                if not o.done and o.htf and o.dir == dd and (htfOut == 0 or o.htfMin == htfOut)
+                    cntH += 1
+                    if na(best) or math.abs(close - o.mid) < math.abs(close - best.mid)
+                        best := o
+        int k = si * 9
+        hv.set(k + 8, cntH)
+        if not na(best)
+            hv.set(k + 0, math.max(best.z1, best.z2))
+            hv.set(k + 1, math.min(best.z1, best.z2))
+            hv.set(k + 2, best.sl0)
+            hv.set(k + 3, best.fills)
+            hv.set(k + 4, best.lvl * 10 + (best.fast ? 1 : 0) + best.nt * 100)
+            hv.set(k + 5, best.H)
+            hv.set(k + 6, best.L)
+            hv.set(k + 7, best.htfMin)
+        else
+            for j = 0 to 7
+                hv.set(k + j, na)
+plot(hv.get(0), "상위L상단", display=display.data_window)
+plot(hv.get(1), "상위L하단", display=display.data_window)
+plot(hv.get(2), "상위LSL", display=display.data_window)
+plot(hv.get(3), "상위L체결", display=display.data_window)
+plot(hv.get(4), "상위L종류(+100 안탐사유)", display=display.data_window)
+plot(hv.get(5), "상위L_H", display=display.data_window)
+plot(hv.get(6), "상위L_L", display=display.data_window)
+plot(hv.get(7), "상위L_TF분", display=display.data_window)
+plot(hv.get(8), "상위L개수", display=display.data_window)
+plot(hv.get(9), "상위S상단", display=display.data_window)
+plot(hv.get(10), "상위S하단", display=display.data_window)
+plot(hv.get(11), "상위SSL", display=display.data_window)
+plot(hv.get(12), "상위S체결", display=display.data_window)
+plot(hv.get(13), "상위S종류(+100 안탐사유)", display=display.data_window)
+plot(hv.get(14), "상위S_H", display=display.data_window)
+plot(hv.get(15), "상위S_L", display=display.data_window)
+plot(hv.get(16), "상위S_TF분", display=display.data_window)
+plot(hv.get(17), "상위S개수", display=display.data_window)
 plot(sv.get(0), "L상단", display=display.data_window)
 plot(sv.get(1), "L하단", display=display.data_window)
 plot(sv.get(2), "LSL", display=display.data_window)
