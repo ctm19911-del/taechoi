@@ -91,6 +91,9 @@ htf2 = input.timeframe("D", "상위 TF 2 (차트 TF 이하면 끔)", group="검�
 htf3 = input.timeframe("D", "상위 TF 3 (차트 TF 이하면 끔)", group="검증")
 // v101: 상위 TF 파동은 그 TF 차트와 같은 지그재그(M/L/X 반전 in_12~14, 최소 봉 in_15, X는 in_4 켤 때)로 계산. in_69는 검증 출력용 필터로 바뀜
 htfOut = input.int(0, "상위 TF 검증 출력: 이 TF(분)만 (0 = 전부, 일봉 1440)", minval=0, group="검증")
+// v102: [1] 같은 방향·H·L·fast 박스가 이미 있으면 상위 TF 박스로 바꿈(상위 TF 우선). [2] 상위 TF 박스의 체결·종료는 그 TF 봉이 끝날 때 그 봉 고가·저가로
+htfWin = input.bool(true, "H·L 같으면 상위 TF 박스로 남기기", group="검증")
+htfBars = input.bool(true, "상위 TF 박스 체결·종료는 그 TF 봉 기준", group="검증")
 
 ma52 = ta.sma(close, 52)
 bdTf = timeframe.in_seconds(bigTf) > timeframe.in_seconds() ? bigTf : timeframe.period
@@ -597,6 +600,9 @@ f_spawn(int lvl, int dir, float H, float L, bool fast, bool ext) =>
         if pool.size() > 0
             for o in pool
                 if o.dir == dir and o.H == H and o.L == L and o.fast == fast
+                    if htfWin and not na(n) and n.htf and not o.htf and not o.done
+                        o.htf := true
+                        o.htfMin := n.htfMin
                     inPool := true
         bool ovl = false
         if not na(n) and not n.htf
@@ -859,9 +865,26 @@ if useXL
 // v91: 포지션 하나만 상태 [열린 포지션 drawId (0=없음), 마지막 종료 봉]
 var array<int> posSt = array.from(0, -1)
 
+// v102 [2]: 상위 TF 봉 (lookahead off: 그 TF 봉이 끝나는 차트 봉에서 새 값)
+[x1h, x1l, x1t] = request.security(syminfo.tickerid, htf1, [high, low, time], lookahead=barmerge.lookahead_off)
+[x2h, x2l, x2t] = request.security(syminfo.tickerid, htf2, [high, low, time], lookahead=barmerge.lookahead_off)
+[x3h, x3l, x3t] = request.security(syminfo.tickerid, htf3, [high, low, time], lookahead=barmerge.lookahead_off)
+xm1 = int(timeframe.in_seconds(htf1) / 60)
+xm2 = int(timeframe.in_seconds(htf2) / 60)
+xm3 = int(timeframe.in_seconds(htf3) / 60)
+xn1 = x1t != x1t[1]
+xn2 = x2t != x2t[1]
+xn3 = x3t != x3t[1]
+f_xk(int m) =>
+    m == xm1 ? 1 : m == xm2 ? 2 : m == xm3 ? 3 : 0
+
 f_step(Setup s) =>
-    if not na(s) and not s.done
-        if s.fast and not s.broke and (s.dir == -1 ? high > s.H : low < s.L)
+    int xk = not na(s) and s.htf and htfBars ? f_xk(s.htfMin) : 0
+    float hi = xk == 1 ? x1h : xk == 2 ? x2h : xk == 3 ? x3h : high
+    float lo = xk == 1 ? x1l : xk == 2 ? x2l : xk == 3 ? x3l : low
+    bool xOk = xk == 0 or (xk == 1 ? xn1 : xk == 2 ? xn2 : xn3)
+    if not na(s) and not s.done and xOk
+        if s.fast and not s.broke and (s.dir == -1 ? hi > s.H : lo < s.L)
             s.broke := true
         x2 = bar_index + extBars
         e1 = s.z1
@@ -903,21 +926,21 @@ f_step(Setup s) =>
         bool canFill = allowed and (not useArm or s.armed or s.fills > 0) and s.nt == 0
         if canFill
             if s.dir == 1
-                if s.fills < 1 and low <= e1
+                if s.fills < 1 and lo <= e1
                     s.fills := 1
-                if s.fills < 2 and low <= e2
+                if s.fills < 2 and lo <= e2
                     s.fills := 2
-                if s.fills < 3 and low <= e3
+                if s.fills < 3 and lo <= e3
                     s.fills := 3
             else
-                if s.fills < 1 and high >= e1
+                if s.fills < 1 and hi >= e1
                     s.fills := 1
-                if s.fills < 2 and high >= e2
+                if s.fills < 2 and hi >= e2
                     s.fills := 2
-                if s.fills < 3 and high >= e3
+                if s.fills < 3 and hi >= e3
                     s.fills := 3
         float armLv = e1 + s.dir * armK * (s.H - s.L)
-        if allowed and not s.armed and (s.dir == 1 ? low > armLv : high < armLv)
+        if allowed and not s.armed and (s.dir == 1 ? lo > armLv : hi < armLv)
             s.armed := true
         if s.fills != before
             s.avg := s.fills == 1 ? e1 : s.fills == 2 ? (e1 + e2) / 2 : (e1 + e2 + e3) / 3
@@ -926,9 +949,9 @@ f_step(Setup s) =>
                 posSt.set(0, s.drawId)
         string endTxt = ""
         if s.fills > 0
-            stopHit = s.dir == 1 ? low <= s.sl : high >= s.sl
-            tp2Hit  = s.dir == 1 ? high >= s.tp2 : low <= s.tp2
-            tp1Hit  = s.dir == 1 ? high >= s.tp1 : low <= s.tp1
+            stopHit = s.dir == 1 ? lo <= s.sl : hi >= s.sl
+            tp2Hit  = s.dir == 1 ? hi >= s.tp2 : lo <= s.tp2
+            tp1Hit  = s.dir == 1 ? hi >= s.tp1 : lo <= s.tp1
             if stopHit
                 endTxt := s.tp1Hit ? f_side(s.dir) + " 종료: 평단(본절) 종료" : f_side(s.dir) + " 종료: 손절"
             else if tp2Hit
@@ -940,12 +963,12 @@ f_step(Setup s) =>
                 line.set_style(s.lT1, line.style_solid)
                 f_alert(s, "TP1 체결 · SL 평단 이동")
         else
-            runAway = s.dir == 1 ? high > s.H : low < s.L
+            runAway = s.dir == 1 ? hi > s.H : lo < s.L
             if runAway
                 endTxt := "미체결 · 파동 갱신"
-            else if killThru > 0 and (killThru == 2 or not s.armed) and (s.dir == 1 ? low <= e3 : high >= e3)
+            else if killThru > 0 and (killThru == 2 or not s.armed) and (s.dir == 1 ? lo <= e3 : hi >= e3)
                 endTxt := "미체결 · 박스 통과"
-            else if noTake and ntKillSl and s.nt > 0 and (s.dir == 1 ? low <= s.sl : high >= s.sl)
+            else if noTake and ntKillSl and s.nt > 0 and (s.dir == 1 ? lo <= s.sl : hi >= s.sl)
                 endTxt := "안 탐 · SL 통과"
         if s.fills > 0
             line.set_style(s.lT2, line.style_dashed)
@@ -1015,7 +1038,7 @@ f_tr(Setup o) =>
             tr.set(2, time)
         tr.set(3, o.fills)
         tr.set(4, o.tp1Hit ? 1 : 0)
-        tr.set(6, o.lvl * 10 + (o.fast ? 1 : 0) + (o.prov ? 100 : 0))
+        tr.set(6, o.lvl * 10 + (o.fast ? 1 : 0) + (o.prov ? 100 : 0) + (o.htf ? 1000 : 0))
         tr.set(8, o.done ? 1 : 0)
     int _t = 0
     _t
