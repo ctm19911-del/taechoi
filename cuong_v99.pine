@@ -79,8 +79,23 @@ rangeAuto = input.bool(false, "범위 박스 길이 시간 기준 (15분봉 N봉
 ovlNoFill = input.bool(false, "체결된 박스는 겹침 검사에서 제외 (실험)", group="검증")
 // v99: 기존 fast 박스는 새 일반 박스의 겹침 검사에서 제외 (방송 C: 일반 숏 46950-47108이 작은 파동 fast 숏 46840-46989에 막히던 문제)
 ovlFast = input.bool(false, "fast 박스는 일반 박스 생성을 막지 않음 (실험)", group="검증")
+// v100 [1]: 안 탐 — 큰 방향(상위 TF 종가 vs 20이평) 반대거나 로스가 좁은 박스는 가격이 들어와도 체결 0. 사유는 L/S 반대가 먼저 (F1·F7·F10·F2·F15)
+noTake = input.bool(false, "안 탐 박스는 체결 0 (L/S 반대 → 로스 좁음 순, 실험)", group="검증")
+bigTf = input.timeframe("240", "큰 방향 TF (종가 vs 20이평, 차트 TF 이하면 차트 TF)", group="검증")
+nlPct = input.float(0.15, "안 탐(로스 좁음) 기준: 로스 폭 미만(%)", step=0.01, group="검증")
+ntKillSl = input.bool(true, "안 탐 미체결 박스는 SL 닿으면 제거", group="검증")
+// v100 [2]: 상위 TF 지그재그 파동 박스를 현재 TF에도 표시. 상위 TF 박스는 겹침 검사에서 빠짐(막지도 막히지도 않음) (쿠엉 30분 = 우리 1시간 F1 / 우리 1일 F7, 1분 = 5분, 5분 = 1시간, 1시간 = 4시간)
+useHtf = input.bool(false, "상위 TF 파동 박스 표시 (실험)", group="검증")
+htf1 = input.timeframe("D", "상위 TF 1 (차트 TF 이하면 끔)", group="검증")
+htf2 = input.timeframe("D", "상위 TF 2 (차트 TF 이하면 끔)", group="검증")
+htf3 = input.timeframe("D", "상위 TF 3 (차트 TF 이하면 끔)", group="검증")
+htfDev = input.float(0.5, "상위 TF 지그재그 반전(%)", step=0.1, group="검증") / 100
 
 ma52 = ta.sma(close, 52)
+bdTf = timeframe.in_seconds(bigTf) > timeframe.in_seconds() ? bigTf : timeframe.period
+[bdC, bdM] = request.security(syminfo.tickerid, bdTf, [close, ta.sma(close, 20)], lookahead=barmerge.lookahead_off)
+bigDir = na(bdM) ? 0 : bdC > bdM ? 1 : -1
+var array<bool> htfFlag = array.new_bool(1, false)
 
 type Setup
     int    dir
@@ -119,6 +134,8 @@ type Setup
     bool qual  = true
     bool armed = false
     int endBar = na
+    int nt = 0
+    bool htf = false
 
 f_fmt(float x) => str.tostring(math.round(x))
 f_side(int d) => d == 1 ? "롱" : "숏"
@@ -141,6 +158,12 @@ f_text(Setup s) =>
         t += " · 예상 손익비 " + str.tostring(s.rr, "#.#")
     if s.qual and s.stars > 0
         t += " · " + str.repeat("★", s.stars) + " 큰 자리 겹침"
+    if noTake and bigDir != 0
+        t += s.dir == bigDir ? " · 큰 방향 같음" : " · 큰 방향 반대"
+    if noTake and s.fills == 0 and s.nt > 0
+        t += s.nt == 1 ? " · 안 탐(L/S 반대)" : " · 안 탐(로스 좁음)"
+    if s.htf
+        t += " · 상위TF"
     t + "   " + f_fmt(math.max(s.z1, s.z2)) + " - " + f_fmt(math.min(s.z1, s.z2))
 var float[] swP = array.new_float()
 var int[] swB = array.new_int()
@@ -502,7 +525,7 @@ f_stars(Setup s) =>
 
 f_ovl(Setup o, int dir, float top, float bot, bool newFast = false) =>
     bool r = false
-    if  not na(o) and not o.done and o.dir == dir and not (ovlNoFill and o.fills > 0) and not (ovlFast and o.fast and not newFast)
+    if  not na(o) and not o.done and o.dir == dir and not (ovlNoFill and o.fills > 0) and not (ovlFast and o.fast and not newFast) and not o.htf
         ot = math.max(o.z1, o.z2)
         ob = math.min(o.z1, o.z2)
         ov = math.min(top, ot) - math.max(bot, ob)
@@ -549,6 +572,7 @@ f_spawn(int lvl, int dir, float H, float L, bool fast, bool ext) =>
         Setup n = f_make(dir, lvl, H, L, fast, ext)
         if not na(n)
             n.qual := f_qual(n)
+            n.htf := htfFlag.get(0)
             if trimBox and not fast and n.qual
                 n.z1 := n.z2 + dir * 0.1 * math.abs(n.z1 - n.z2)
         slot = fast ? lvl + 4 : lvl
@@ -572,7 +596,7 @@ f_spawn(int lvl, int dir, float H, float L, bool fast, bool ext) =>
                 if o.dir == dir and o.H == H and o.L == L and o.fast == fast
                     inPool := true
         bool ovl = false
-        if not na(n)
+        if not na(n) and not n.htf
             ovl := ovlPoolOnly ? f_dupPool(dir, math.max(n.z1, n.z2), math.min(n.z1, n.z2), fast) : f_dupOf(dir, math.max(n.z1, n.z2), math.min(n.z1, n.z2), -1, fast)
         if not na(n) and f_isTr(dir, H, L, fast)
             if ovl and not dup and not inPool
@@ -625,6 +649,69 @@ else
     f_onLeg(2, nL, ghL, glL, hbL, lbL, hL, lL)
 if useXL
     f_onLeg(3, nX, ghX, glX, hbX, lbX, hX, lX)
+
+// v100 [2]: 상위 TF 지그재그 (현재 TF 지그재그와 같은 규칙, 반전 htfDev). [마지막 확정 파동 방향, H, L]
+f_zzHtf(float dev) =>
+    var int zd = 0
+    var float zH = na
+    var int zHb = na
+    var float zL = na
+    var int zLb = na
+    var float zlH = na
+    var float zlL = na
+    var int legD = 0
+    if na(zH)
+        zH := high
+        zHb := bar_index
+        zL := low
+        zLb := bar_index
+    else if zd == 0
+        if high > zH
+            zH := high
+            zHb := bar_index
+        if low < zL
+            zL := low
+            zLb := bar_index
+        if high >= zL * (1 + dev) and bar_index - zLb >= zzMinBars
+            zd := 1
+            zlL := zL
+        else if low <= zH * (1 - dev) and bar_index - zHb >= zzMinBars
+            zd := -1
+            zlH := zH
+    else if zd == 1
+        if high > zH
+            zH := high
+            zHb := bar_index
+        if low <= zH * (1 - dev) and bar_index - zHb >= zzMinBars
+            zlH := zH
+            legD := 1
+            zd := -1
+            zL := low
+            zLb := bar_index
+    else
+        if low < zL
+            zL := low
+            zLb := bar_index
+        if high >= zL * (1 + dev) and bar_index - zLb >= zzMinBars
+            zlL := zL
+            legD := -1
+            zd := 1
+            zH := high
+            zHb := bar_index
+    [legD, zlH, zlL]
+[hd1, hH1, hL1] = request.security(syminfo.tickerid, htf1, f_zzHtf(htfDev), lookahead=barmerge.lookahead_off)
+[hd2, hH2, hL2] = request.security(syminfo.tickerid, htf2, f_zzHtf(htfDev), lookahead=barmerge.lookahead_off)
+[hd3, hH3, hL3] = request.security(syminfo.tickerid, htf3, f_zzHtf(htfDev), lookahead=barmerge.lookahead_off)
+f_htfLeg(string tf, int d, float H, float L, float pH, float pL) =>
+    if useHtf and timeframe.in_seconds(tf) > timeframe.in_seconds() and d != 0 and not na(H) and not na(L) and (H != pH or L != pL)
+        htfFlag.set(0, true)
+        f_onLeg(1, d, H, L, int(na), int(na), H, L)
+        htfFlag.set(0, false)
+    int _h = 0
+    _h
+f_htfLeg(htf1, hd1, hH1, hL1, hH1[1], hL1[1])
+f_htfLeg(htf2, hd2, hH2, hL2, hH2[1], hL2[1])
+f_htfLeg(htf3, hd3, hH3, hL3, hH3[1], hL3[1])
 
 // v96: 제거된 박스 되살리기 — 박스 바깥(롱은 상단 위, 숏은 하단 아래) 스윙이 revivePiv 피벗으로 확정되면 같은 파동 박스를 새로 만든다(체결·무장 초기화). 그 사이 파동 끝(L/H)이 깨지면 후보에서 뺀다
 rvLen = math.max(revivePiv, 1)
@@ -765,7 +852,7 @@ f_step(Setup s) =>
         e1 = s.z1
         e2 = s.mid
         e3 = s.z2
-        if tp2Auto and not s.prov
+        if tp2Auto and not s.prov and not s.htf
             float curH = s.lvl == 0 ? ghS : s.lvl == 1 ? ghM : s.lvl == 2 ? ghL : ghX
             float curL = s.lvl == 0 ? glS : s.lvl == 1 ? glM : s.lvl == 2 ? glL : glX
             if not na(curH) and not na(curL)
@@ -791,9 +878,14 @@ f_step(Setup s) =>
                     if not na(s.bT2)
                         label.set_y(s.bT2, ntp2)
                         label.set_text(s.bT2, f_side(s.dir) + " TP2 " + f_fmt(ntp2))
+        if noTake and s.fills == 0
+            float lpN = math.abs(s.mid - s.sl0) / s.mid * 100
+            s.nt := bigDir != 0 and s.dir != bigDir ? 1 : lpN < nlPct ? 2 : 0
+        else
+            s.nt := 0
         before = s.fills
         bool allowed = not onePos or s.fills > 0 or (posSt.get(0) == 0 and bar_index > posSt.get(1))
-        bool canFill = allowed and (not useArm or s.armed or s.fills > 0)
+        bool canFill = allowed and (not useArm or s.armed or s.fills > 0) and s.nt == 0
         if canFill
             if s.dir == 1
                 if s.fills < 1 and low <= e1
@@ -838,6 +930,8 @@ f_step(Setup s) =>
                 endTxt := "미체결 · 파동 갱신"
             else if killThru > 0 and (killThru == 2 or not s.armed) and (s.dir == 1 ? low <= e3 : high >= e3)
                 endTxt := "미체결 · 박스 통과"
+            else if noTake and ntKillSl and s.nt > 0 and (s.dir == 1 ? low <= s.sl : high >= s.sl)
+                endTxt := "안 탐 · SL 통과"
         if s.fills > 0
             line.set_style(s.lT2, line.style_dashed)
             label.set_text(s.bT2, f_side(s.dir) + " TP2 " + f_fmt(s.tp2))
@@ -1025,11 +1119,12 @@ plot(shown, "표시 박스 수", display=display.data_window)
 plot(liveN, "진행 중 박스 수", display=display.data_window)
 
 // 검증 출력: snapT 봉에서 방향별 표시 박스 값 (롱 0~11, 숏 12~23). 종류 = 레벨*10 + fast(1) + 진행중(100)
-var float[] sv = array.new_float(26, na)
+var float[] sv = array.new_float(29, na)
 if snapT > 0 and time == snapT
     [a2, b2] = f_pick(false)
     sv.set(24, a2)
     sv.set(25, b2)
+    sv.set(26, bigDir)
     for si = 0 to 1
         Setup o = snap.get(si)
         int k = si * 12
@@ -1047,9 +1142,11 @@ if snapT > 0 and time == snapT
             sv.set(k + 9, (o.caution or snapM.get(si) == 2 or lossP < cautionPct) ? 1 : 0)
             sv.set(k + 10, o.H)
             sv.set(k + 11, o.L)
+            sv.set(27 + si, o.nt + (o.htf ? 10 : 0))
         else
             for j = 0 to 11
                 sv.set(k + j, na)
+            sv.set(27 + si, na)
 plot(sv.get(0), "L상단", display=display.data_window)
 plot(sv.get(1), "L하단", display=display.data_window)
 plot(sv.get(2), "LSL", display=display.data_window)
@@ -1076,6 +1173,9 @@ plot(sv.get(22), "S_H", display=display.data_window)
 plot(sv.get(23), "S_L", display=display.data_window)
 plot(sv.get(24), "검증 표시수", display=display.data_window)
 plot(sv.get(25), "검증 후보수", display=display.data_window)
+plot(sv.get(26), "검증 큰방향", display=display.data_window)
+plot(sv.get(27), "L안탐(+10 상위TF)", display=display.data_window)
+plot(sv.get(28), "S안탐(+10 상위TF)", display=display.data_window)
 plot(tr.get(0), "추적 처음", display=display.data_window)
 plot(tr.get(1), "추적 마지막 생존", display=display.data_window)
 plot(tr.get(2), "추적 첫 체결", display=display.data_window)
