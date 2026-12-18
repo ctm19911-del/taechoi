@@ -94,6 +94,22 @@ htfOut = input.int(0, "상위 TF 검증 출력: 이 TF(분)만 (0 = 전부, 일�
 // v102: [1] 같은 방향·H·L·fast 박스가 이미 있으면 상위 TF 박스로 바꿈(상위 TF 우선). [2] 상위 TF 박스의 체결·종료는 그 TF 봉이 끝날 때 그 봉 고가·저가로
 htfWin = input.bool(true, "H·L 같으면 상위 TF 박스로 남기기", group="검증")
 htfBars = input.bool(true, "상위 TF 박스 체결·종료는 그 TF 봉 기준", group="검증")
+// v103 [1]: 차트 TF 지그재그 %·최소 파동 × 배율(상위 TF 지그재그엔 아직 미적용). 배율 = 곱 × (이 종목 일봉 ATR% ÷ 기준 종목 일봉 ATR%)^지수. 기준 종목 차트에선 정확히 1
+atrZz = input.bool(false, "지그재그 %를 종목 변동성에 맞춤 (ATR 배율)", group="검증")
+atrRef = input.symbol("BINANCE:BTCUSDT.P", "ATR 기준 종목", group="검증")
+atrLen = input.int(14, "ATR 길이 (일봉)", minval=1, group="검증")
+atrPow = input.float(1.0, "ATR 배율 지수", step=0.05, group="검증")
+atrMul = input.float(1.0, "ATR 배율 곱", step=0.1, group="검증")
+// v103 [2]: 박스 파동 끝 뒤 새 낮은 고점(숏은 높은 저점) 피벗마다 재생성 — 체결·무장·TP1 초기화, 왼쪽 끝 = 피벗 봉
+regenHi = input.int(0, "새 낮은 고점마다 재생성 (0 끔, 1 미체결만, 2 체결 포함)", minval=0, maxval=2, group="검증")
+regenLen = input.int(2, "재생성 피벗 좌우 봉", minval=1, maxval=20, group="검증")
+// v103 [3]: 급하게 온 자리 — 미체결 박스에 처음 닿는 봉에서 (최근 N봉 최고가 − 그 봉 저가) ÷ ATR14(직전 봉) ≥ K면 체결로 세지 않고 무장 해제(숏은 반대). useArm과 같이 써야 의미 있음. B6: 15분 4.10(급함) / 30분 3.00(아님)
+hurryN = input.int(0, "급하게 온 자리 판정 봉 수 (0 끔)", minval=0, maxval=50, group="검증")
+hurryK = input.float(3.5, "급하게 온 자리 기준 (ATR14 배수)", step=0.1, group="검증")
+f_atrP() => ta.atr(atrLen) / close
+aSym = request.security(syminfo.tickerid, "D", f_atrP(), lookahead=barmerge.lookahead_off)
+aRef = request.security(atrRef, "D", f_atrP(), lookahead=barmerge.lookahead_off)
+float zk = atrZz and not na(aSym) and not na(aRef) and aRef > 0 ? atrMul * math.pow(aSym / aRef, atrPow) : 1.0
 
 ma52 = ta.sma(close, 52)
 bdTf = timeframe.in_seconds(bigTf) > timeframe.in_seconds() ? bigTf : timeframe.period
@@ -141,6 +157,9 @@ type Setup
     int nt = 0
     bool htf = false
     int htfMin = 0
+    int hb = na
+    int lb = na
+    bool hurry = false
 
 f_fmt(float x) => str.tostring(math.round(x))
 f_side(int d) => d == 1 ? "롱" : "숏"
@@ -149,7 +168,7 @@ f_text(Setup s) =>
     string t = s.fills > 0 ? f_side(s.dir) + " 진입 (체결 " + str.tostring(s.fills) + "/3)" : f_side(s.dir) + " 진입 타점"
     if s.lvl == 0 or s.ref
         t += " (참고 · " + s.trend + ")"
-    if s.fast and s.broke
+    if (s.fast and s.broke) or s.hurry
         t += " · 가벼운 타점(급하게 온 자리)"
     else if s.stars == 0
         t += " · 가벼운 타점"
@@ -194,7 +213,7 @@ f_leg(int len) =>
     hh = ta.highest(high, len)
     ll = ta.lowest(low, len)
     int newLeg = 0
-    float zzDev = len == lenS ? zzDevS : len == lenM ? zzDevM : len == lenL ? zzDevL : zzDevX
+    float zzDev = (len == lenS ? zzDevS : len == lenM ? zzDevM : len == lenL ? zzDevL : zzDevX) * zk
     if useZigzag and not (useCascade and len != lenS)
         if zzDir == 0
             if na(zzH)
@@ -412,7 +431,7 @@ f_deep(int dir, float H, float L, int Hb, int Lb) =>
 f_make(int dir, int lvl, float H, float L, bool fast, bool isDeep) =>
     Setup s = na
     R = H - L
-    if R > 0 and R / L >= minLeg
+    if R > 0 and R / L >= minLeg * zk
         float z1 = na
         float z2 = na
         float sl = na
@@ -569,6 +588,8 @@ f_qual(Setup s) =>
 
 // v93: 추적 출력 [0 처음 본 시각, 1 마지막 살아 있던 시각, 2 첫 체결 시각, 3 체결 수, 4 TP1 체결, 5 인스턴스 수, 6 종류, 7 drawId, 8 종료됨, 9 최신 인스턴스 생성 시각, 10 생성 거부(겹침) 시각, 11 생성 거부(중복) 시각]
 var array<float> tr = array.new_float(12, na)
+var array<float> tr2 = array.new_float(3, na)
+var array<int> legB = array.new_int(2, na)
 f_isTr(int dir, float H, float L, bool fast) =>
     trH > 0 and dir == trDir and math.abs(H - trH) < 0.5 and math.abs(L - trL) < 0.5 and fast == trFast and (snapT == 0 or time <= snapT)
 
@@ -579,6 +600,8 @@ f_spawn(int lvl, int dir, float H, float L, bool fast, bool ext) =>
             n.qual := f_qual(n)
             n.htf := htfFlag.get(0) > 0
             n.htfMin := htfFlag.get(0)
+            n.hb := legB.get(0)
+            n.lb := legB.get(1)
             if trimBox and not fast and n.qual
                 n.z1 := n.z2 + dir * 0.1 * math.abs(n.z1 - n.z2)
         slot = fast ? lvl + 4 : lvl
@@ -643,9 +666,14 @@ f_onLeg(int lvl, int nl, float H, float L, int Hb, int Lb, float rawH, float raw
         pivots.push(nl == 1 ? H : L)
         if pivots.size() > 40
             pivots.shift()
+        legB.set(0, Hb)
+        legB.set(1, Lb)
         f_spawn(lvl, nl, H, L, false, useDeep ? f_deep(nl, H, L, Hb, Lb) : false)
         if showFast
             f_spawn(lvl, nl, H, L, true, false)
+        int _na = na
+        legB.set(0, _na)
+        legB.set(1, _na)
 
 f_onLeg(0, nS, ghS, glS, hbS, lbS, hS, lS)
 f_onLeg(1, nM, ghM, glM, hbM, lbM, hM, lM)
@@ -831,7 +859,7 @@ f_prov(int lvl, float lastH, float lastL, int lastHb, int lastLb, float rMax, fl
                 L2 := amM
             else
                 H2 := axM
-        if not na(H2) and not na(L2) and (H2 - L2) / L2 >= minLeg
+        if not na(H2) and not na(L2) and (H2 - L2) / L2 >= minLeg * zk
             f_provSpawn(lvl, -d, H2, L2, false, 16)
             if showFast
                 f_provSpawn(lvl, -d, H2, L2, true, 16)
@@ -878,6 +906,10 @@ xn3 = x3t != x3t[1]
 f_xk(int m) =>
     m == xm1 ? 1 : m == xm2 ? 2 : m == xm3 ? 3 : 0
 
+hzN = math.max(hurryN, 1)
+hzHi = ta.highest(high, hzN)
+hzLo = ta.lowest(low, hzN)
+hzAtr = ta.atr(14)[1]
 f_step(Setup s) =>
     int xk = not na(s) and s.htf and htfBars ? f_xk(s.htfMin) : 0
     float hi = xk == 1 ? x1h : xk == 2 ? x2h : xk == 3 ? x3h : high
@@ -923,7 +955,15 @@ f_step(Setup s) =>
             s.nt := 0
         before = s.fills
         bool allowed = not onePos or s.fills > 0 or (posSt.get(0) == 0 and bar_index > posSt.get(1))
-        bool canFill = allowed and (not useArm or s.armed or s.fills > 0) and s.nt == 0
+        bool hzBlock = false
+        if hurryN > 0 and xk == 0 and s.fills == 0 and allowed and (not useArm or s.armed) and s.nt == 0
+            bool hzTouch = s.dir == 1 ? lo <= e1 : hi >= e1
+            float hzMv = s.dir == 1 ? hzHi - lo : hi - hzLo
+            if hzTouch and hzAtr > 0 and hzMv / hzAtr >= hurryK
+                hzBlock := true
+                s.hurry := true
+                s.armed := false
+        bool canFill = allowed and (not useArm or s.armed or s.fills > 0) and s.nt == 0 and not hzBlock
         if canFill
             if s.dir == 1
                 if s.fills < 1 and lo <= e1
@@ -1040,9 +1080,34 @@ f_tr(Setup o) =>
         tr.set(4, o.tp1Hit ? 1 : 0)
         tr.set(6, o.lvl * 10 + (o.fast ? 1 : 0) + (o.prov ? 100 : 0) + (o.htf ? 1000 : 0))
         tr.set(8, o.done ? 1 : 0)
+        tr2.set(2, o.hurry ? 1 : 0)
     int _t = 0
     _t
 
+rgPh = ta.pivothigh(high, regenLen, regenLen)
+rgPl = ta.pivotlow(low, regenLen, regenLen)
+if regenHi > 0 and pool.size() > 0
+    int rgB = bar_index - regenLen
+    for o in pool
+        if not o.done and not o.htf and not na(o.hb) and (regenHi == 2 or o.fills == 0)
+            bool hit = o.dir == 1 ? (not na(rgPh) and rgB > o.hb and rgPh < o.H) : (not na(rgPl) and rgB > o.lb and rgPl > o.L)
+            if hit
+                if onePos and posSt.get(0) == o.drawId
+                    posSt.set(0, 0)
+                    posSt.set(1, bar_index)
+                o.fills := 0
+                o.avg := na
+                o.tp1Hit := false
+                o.sl := o.sl0
+                o.armed := false
+                o.hurry := false
+                o.fillBar := na
+                if not na(o.bx)
+                    box.set_left(o.bx, rgB)
+                if f_isTr(o.dir, o.H, o.L, o.fast)
+                    tr2.set(0, time[regenLen])
+                    tr2.set(1, nz(tr2.get(1)) + 1)
+                    tr.set(2, na)
 for i = 0 to 23
     s = act.get(i)
     f_step(s)
@@ -1270,6 +1335,13 @@ plot(tr.get(8), "추적 종료됨", display=display.data_window)
 plot(tr.get(9), "추적 최신 생성", display=display.data_window)
 plot(tr.get(10), "추적 겹침 거부", display=display.data_window)
 plot(tr.get(11), "추적 중복 거부", display=display.data_window)
+var float zkS = na
+if snapT > 0 and time == snapT
+    zkS := zk
+plot(snapT > 0 ? zkS : zk, "지그재그 배율", display=display.data_window)
+plot(tr2.get(0), "추적 재생성 마지막(피벗 봉)", display=display.data_window)
+plot(tr2.get(1), "추적 재생성 횟수", display=display.data_window)
+plot(tr2.get(2), "추적 급하게", display=display.data_window)
 
 // 추세 패널 (추측: 각 프레임 종가 vs 20이평, 진행 중 봉이라 repaint 주의)
 f_sl(tf) =>
