@@ -106,6 +106,8 @@ regenLen = input.int(2, "재생성 피벗 좌우 봉", minval=1, maxval=20, grou
 // v103 [3]: 급하게 온 자리 — 미체결 박스에 처음 닿는 봉에서 (최근 N봉 최고가 − 그 봉 저가) ÷ ATR14(직전 봉) ≥ K면 체결로 세지 않고 무장 해제(숏은 반대). useArm과 같이 써야 의미 있음. B6: 15분 4.10(급함) / 30분 3.00(아님)
 hurryN = input.int(0, "급하게 온 자리 판정 봉 수 (0 끔)", minval=0, maxval=50, group="검증")
 hurryK = input.float(3.5, "급하게 온 자리 기준 (ATR14 배수)", step=0.1, group="검증")
+// v104: 급하게 1분 단위 — 차트 봉 안의 1분봉을 순서대로 보며 닿을 때마다(무장 상태일 때) 판정. 비율 = (직전 N−1봉 최고와 현재 봉의 그 분까지 최고 중 큰 값 − 그 1분 저가) ÷ ATR14(직전 차트 봉). 1분봉 전체가 박스 시작선 밖이면 다시 무장. 체결되면 급하게 문구 해제. 1분 데이터가 없으면(서버 이력 밖) 차트 봉 단위로 대신함. N 6·K 3.39~3.95는 B6·B3·D10·D13 네 표본에만 맞춘 값
+in1m = input.bool(false, "급하게 판정 1분 단위 닿음·재무장 + 체결 시 문구 해제 (실험)", group="검증")
 f_atrP() => ta.atr(atrLen) / close
 aSym = request.security(syminfo.tickerid, "D", f_atrP(), lookahead=barmerge.lookahead_off)
 aRef = request.security(atrRef, "D", f_atrP(), lookahead=barmerge.lookahead_off)
@@ -910,6 +912,12 @@ hzN = math.max(hurryN, 1)
 hzHi = ta.highest(high, hzN)
 hzLo = ta.lowest(low, hzN)
 hzAtr = ta.atr(14)[1]
+m1Tf = timeframe.in_seconds() > 60 ? "1" : timeframe.period
+[m1h, m1l] = request.security_lower_tf(syminfo.tickerid, m1Tf, [high, low])
+hzPH0 = ta.highest(high, math.max(hzN - 1, 1))[1]
+hzPL0 = ta.lowest(low, math.max(hzN - 1, 1))[1]
+hzPH = hzN > 1 ? hzPH0 : na
+hzPL = hzN > 1 ? hzPL0 : na
 f_step(Setup s) =>
     int xk = not na(s) and s.htf and htfBars ? f_xk(s.htfMin) : 0
     float hi = xk == 1 ? x1h : xk == 2 ? x2h : xk == 3 ? x3h : high
@@ -955,15 +963,48 @@ f_step(Setup s) =>
             s.nt := 0
         before = s.fills
         bool allowed = not onePos or s.fills > 0 or (posSt.get(0) == 0 and bar_index > posSt.get(1))
+        bool m1Ok = in1m and hurryN > 0 and xk == 0 and m1h.size() > 0
         bool hzBlock = false
-        if hurryN > 0 and xk == 0 and s.fills == 0 and allowed and (not useArm or s.armed) and s.nt == 0
+        if hurryN > 0 and not m1Ok and xk == 0 and s.fills == 0 and allowed and (not useArm or s.armed) and s.nt == 0
             bool hzTouch = s.dir == 1 ? lo <= e1 : hi >= e1
             float hzMv = s.dir == 1 ? hzHi - lo : hi - hzLo
             if hzTouch and hzAtr > 0 and hzMv / hzAtr >= hurryK
                 hzBlock := true
                 s.hurry := true
                 s.armed := false
-        bool canFill = allowed and (not useArm or s.armed or s.fills > 0) and s.nt == 0 and not hzBlock
+        bool canFill = allowed and (not useArm or s.armed or s.fills > 0) and s.nt == 0 and not hzBlock and not m1Ok
+        if m1Ok
+            float mArm = e1 + s.dir * armK * (s.H - s.L)
+            float ch = na
+            float cl = na
+            for k = 0 to m1h.size() - 1
+                float mh = m1h.get(k)
+                float ml = m1l.get(k)
+                ch := na(ch) ? mh : math.max(ch, mh)
+                cl := na(cl) ? ml : math.min(cl, ml)
+                bool okA = allowed and s.nt == 0
+                if s.fills == 0
+                    bool tch = s.dir == 1 ? ml <= e1 : mh >= e1
+                    if tch and okA and s.armed
+                        float mv = s.dir == 1 ? math.max(nz(hzPH, ch), ch) - ml : mh - math.min(nz(hzPL, cl), cl)
+                        if hzAtr > 0 and mv / hzAtr >= hurryK
+                            s.hurry := true
+                            s.armed := false
+                        else
+                            s.fills := 1
+                    else if okA and not s.armed and (s.dir == 1 ? ml > mArm : mh < mArm)
+                        s.armed := true
+                if s.fills > 0
+                    if s.dir == 1
+                        if s.fills < 2 and ml <= e2
+                            s.fills := 2
+                        if s.fills < 3 and ml <= e3
+                            s.fills := 3
+                    else
+                        if s.fills < 2 and mh >= e2
+                            s.fills := 2
+                        if s.fills < 3 and mh >= e3
+                            s.fills := 3
         if canFill
             if s.dir == 1
                 if s.fills < 1 and lo <= e1
@@ -983,6 +1024,8 @@ f_step(Setup s) =>
         if allowed and not s.armed and (s.dir == 1 ? lo > armLv : hi < armLv)
             s.armed := true
         if s.fills != before
+            if in1m and s.fills > 0
+                s.hurry := false
             s.avg := s.fills == 1 ? e1 : s.fills == 2 ? (e1 + e2) / 2 : (e1 + e2 + e3) / 3
             f_alert(s, "진입 체결 " + str.tostring(s.fills) + "/3")
             if onePos and before == 0
