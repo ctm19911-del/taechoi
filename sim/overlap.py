@@ -9,6 +9,7 @@
 - 셋업 활성: 생성 ~ (새 파동 확정 | 구간 도달 전 B 이탈 | 손절선 1.618 도달 | 도달 뒤 확인 캔들 대기 12봉 초과 | 확인 캔들).
 - 겹침 = 박스 첫 체결 봉 직전 봉 끝 기준으로 같은 방향 셋업이 활성이고, 박스 [하단, 상단]이 진입 구간과 겹침.
   돈치안 필터·EMA 필터는 조건에 넣지 않음(구간 겹침만).
+FBB 겹침: FBB(200, 3.0, sim/fbb.py) 같은 방향 1.0선(롱 = 아래 1.0선, 숏 = 위 1.0선)의 박스 첫 체결 직전 봉 값이 박스 [하단, 상단] 안.
 대브로 겹침: daebro.py (TM 완브로의 대브로 🌞만) — 박스 첫 체결 봉 ±3봉 안에 같은 방향 신호.
 성적: sim/bt_final.py 비용(수수료 0.04%, 손절 슬리피지 0.05%, 펀딩 8h 0.01%).
 """
@@ -109,9 +110,13 @@ def main(ddir):
             g["dbr"] = [bool(np.any(sig[max(0, kk - 3):kk + 4] == dd)) for kk, dd in zip(k, d)]
         else:
             g["dbr"] = False
+        import fbb as fb
+        _, flo, fhi = fb.fbb(B)
+        line = np.where(d == 1, flo[kp], fhi[kp])
+        g["fbb"] = (g.bot.values <= line) & (g.top.values >= line)
         g["star2"] = g.abc & g.dbr
-        g[["t", "dir", "top", "bot", "abc", "dbr", "star2", "R", "Rc"]].to_csv(os.path.join(ROOT, f"overlap_{tf}_tags.csv"), index=False)
-        for lab, m in [("쿠박스만", np.ones(len(g), bool)), ("+개밥", g.abc.values), ("+대브로", g.dbr.values), ("★★ 셋 다", g.star2.values)]:
+        g[["t", "dir", "top", "bot", "abc", "dbr", "fbb", "star2", "R", "Rc"]].to_csv(os.path.join(ROOT, f"overlap_{tf}_tags.csv"), index=False)
+        for lab, m in [("쿠박스만", np.ones(len(g), bool)), ("+개밥", g.abc.values), ("+대브로", g.dbr.values), ("+FBB", g.fbb.values), ("★★ 셋 다", g.star2.values)]:
             x = g[m].sort_values("endT")
             n = len(x)
             f_, b_ = x[x.t < bf.MID], x[x.t >= bf.MID]
