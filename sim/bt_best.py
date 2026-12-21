@@ -25,6 +25,14 @@ TP1_FRAC = 0.30
 def main(tf, path):
     tfm = float(tf)
     sim = Sim(startexp.BEST, tfm)
+    if sim.cfg.get("tpAfterFill"):
+        import numpy as np, pandas as pd
+        m = pd.read_csv(os.environ["M1"], usecols=[0, 2, 3])
+        mt, mh, ml = m.iloc[:, 0].values.astype(np.int64), m.iloc[:, 1].values, m.iloc[:, 2].values
+        def sub(t, tf):
+            i0, i1 = np.searchsorted(mt, t), np.searchsorted(mt, t + int(tf * 60000))
+            return mh[i0:i1], ml[i0:i1]
+        sim.sub = sub
     log = {}  # id(box) -> event list
 
     orig = sim.f_step
@@ -118,7 +126,7 @@ def trade(s, ev, close=None):
                 lossPct=round(s.lossPct(), 4), top=round(s.top, 1), bot=round(s.bot, 1), sl0=round(s.sl0, 1),
                 tp1=round(s.tp1, 1), tp2=round(s.tp2, 1), e1=round(s.z1, 2), e2=round(s.mid, 2), e3=round(s.z2, 2),
                 tp1_0=round(tp1_0, 2) if tp1_0 else None, tp2_0=round(tp2_0, 2) if tp2_0 else None, fills=len(filled), tp1Hit=int(tp1T is not None),
-                end=endTxt, fillBarTp=int(fillBarTp), R=round(R, 4), sl0x=s.sl0,
+                end=endTxt, ambStop=int(getattr(s, 'ambStop', False)), fillBarTp=int(fillBarTp), R=round(R, 4), sl0x=s.sl0,
                 ev=json.dumps(ev, ensure_ascii=False) if os.environ.get("EV") else "")
 
 

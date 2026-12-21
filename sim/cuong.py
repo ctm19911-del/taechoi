@@ -106,6 +106,10 @@ DEFAULTS = dict(
     # ext (쿠엉 v0.9.8 설정창): minLoss — boxes whose loss width |mid − SL|/mid < minLoss % are excluded from entry
     # (minLossMode 1: drawn but never filled, 2: not drawn at all); tp1W — TP1 exit weight (no effect on boxes/fills, recorded only)
     minLoss=0.0, minLossMode=1, tp1W=0.0,
+    # ext (12-21): tpAfterFill — 새 체결이 난 봉에서는 체결 뒤에 목표(TP1/TP2)에 닿았는지 1분봉(self.sub)으로 확인.
+    # 그 봉에서 체결 전에 지나간 고/저점은 익절로 치지 않음. 체결과 목표가 같은 1분봉이면 순서 모름 → 손절.
+    # self.sub(t, tfMin) -> (highs, lows) 1분봉 배열을 bt 스크립트가 넣어 줌.
+    tpAfterFill=False,
     # ext (쿠엉 12-08 패널 '피벗 좌우 10, 작은 파동 3, 큰 파동 최대 단계 5'): cascade K>0 — wave engine = chart-TF pivots
     # (left/right cascN) -> K higher steps, each keeping the swing highs/lows of the step below that are more extreme than
     # cascM same-side neighbours on each side (highs/lows alternate; same side twice -> the more extreme stays).
@@ -916,6 +920,17 @@ class Sim:
         self.f_draw(n)
         self.pool.append(n)
 
+    def _tpAfter(self, d, fp, tp2, tp1):
+        """새 체결 봉의 1분봉에서 체결가 첫 도달 뒤 tp2/tp1 도달 여부: 'ok' / 'amb'(같은 1분봉) / 'no'."""
+        hs, ls = self.sub(self.t, self.tfMin)
+        k = next((i for i in range(len(hs)) if (ls[i] <= fp if d == 1 else hs[i] >= fp)), None)
+        def chk(tp):
+            if tp is None or k is None: return "no"
+            hit = lambda i: hs[i] >= tp if d == 1 else ls[i] <= tp
+            if hit(k): return "amb"
+            return "ok" if any(hit(i) for i in range(k + 1, len(hs))) else "no"
+        return chk(tp2), chk(tp1)
+
     def f_step(self, s: Box | None):
         if s is None or s.done:
             return
@@ -1017,6 +1032,15 @@ class Sim:
             stopHit = low <= s.sl if s.dir == 1 else high >= s.sl
             tp2Hit = high >= s.tp2 if s.dir == 1 else low <= s.tp2
             tp1Hit = high >= s.tp1 if s.dir == 1 else low <= s.tp1
+            if c["tpAfterFill"] and s.fills != before and not stopHit and (tp1Hit or tp2Hit):
+                fp = (e1, e2, e3)[before]
+                r2, r1 = self._tpAfter(s.dir, fp, s.tp2, s.tp1 if not s.tp1Hit else None)
+                ok2 = tp2Hit and r2 == "ok"
+                ok1 = tp1Hit and r1 == "ok"
+                if not ok2 and not ok1 and ((tp2Hit and r2 == "amb") or (tp1Hit and r1 == "amb")):
+                    stopHit = True  # 체결·목표 같은 1분봉: 순서 모름 → 손절
+                    s.ambStop = True
+                tp2Hit, tp1Hit = ok2, ok1
             if stopHit:
                 endTxt = side + (" 종료: 평단(본절) 종료" if s.tp1Hit else " 종료: 손절")
             elif tp2Hit:
