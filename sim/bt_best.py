@@ -1,6 +1,7 @@
 """쿠박스 BEST 모델 장기 백테스트 (2020-01 ~ 2026-12, BTCUSDT 무기한).
 
 사용: python3 sim/bt_best.py <tf> <bars.csv>   (tf = 1, 5, 15, 60, 240)
+     XCFG='{"showFast": false}' TAG=_nofast ... → 설정 덮어쓰기, 출력 bt_best_nofast_<tf>_trades.csv
 출력: results/bt_best_<tf>_trades.csv
 
 모델: sim/startexp.py BEST 그대로 (박스 생성·체결·종료는 cuong.py 규칙).
@@ -66,7 +67,7 @@ def main(tf, path):
         if s.fills > 0 and not s.done and id(s) in log:
             ev = log.pop(id(s)) + [("end", last[0], "데이터 끝", None, last[4])]
             rows.append(trade(s, ev, close=last[4]))
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", f"bt_best_{tf}_trades.csv")
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", f"bt_best{os.environ.get('TAG', '')}_{tf}_trades.csv")
     keys = list(rows[0].keys()) if rows else []
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, keys); w.writeheader(); w.writerows(rows)
