@@ -55,22 +55,23 @@ def stats(g):
                 Rpre=round(g[g.t < CUT].Rc.mean(), 3), mdd=round(dd, 1), maxL=mx, Rmodel=round(g.R.mean(), 3), amb=int(g.ambStop.sum()))
 
 
-rows = []
-md = ["# 쿠박스 최종 검증 (수정 모델 + 보수 비용, 2020-01 ~ 2026-12)\n", __doc__.split("\n", 1)[1].split("출력:")[0], "",
-      "| TF | 설정 | 건수 | 승률% | 평균R | 앞R | 뒤R | 튜닝 전R(<2026-10) | 최대 낙폭R | 최대 연속 손실 | 비용 전R | 같은 1분봉 손절 | 기준 |",
-      "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-for tf, nm in TFS:
-    for tag, lab in [("", "BEST"), FILT[tf]]:
-        g = pd.read_csv(os.path.join(ROOT, f"bt_best_taf{tag}_{tf}_trades.csv"))
-        g = g[g.t.notna()].copy()
-        g["Rc"] = [cost_R(r, tf * 60000) for r in g.itertuples()]
-        s = stats(g)
-        ok = s["R"] >= 0.15 and s["RF"] > 0 and s["RB"] > 0 and s["n"] >= 50
-        lab2 = lab if tag == "" else f"BEST+{lab}"
-        md.append(f"| {nm} | {lab2} | {s['n']} | {s['win']} | {s['R']} | {s['RF']} | {s['RB']} | {s['Rpre']} | {s['mdd']} | {s['maxL']} | "
-                  f"{s['Rmodel']} | {s['amb']} | {'통과' if ok else '탈락'} |")
-        rows.append(dict(tf=tf, cfg=lab2, **s, passed=ok))
-md.append("\n비용 전R = 수정 모델의 수수료 0.04%만 반영한 R. 앞/뒤 절반 = 2023-06-26 기준.")
-open(os.path.join(ROOT, "bt_final_summary.md"), "w").write("\n".join(md) + "\n")
-pd.DataFrame(rows).to_csv(os.path.join(ROOT, "bt_final_summary.csv"), index=False)
-print("\n".join(md))
+if __name__ == "__main__":
+    rows = []
+    md = ["# 쿠박스 최종 검증 (수정 모델 + 보수 비용, 2020-01 ~ 2026-12)\n", __doc__.split("\n", 1)[1].split("출력:")[0], "",
+          "| TF | 설정 | 건수 | 승률% | 평균R | 앞R | 뒤R | 튜닝 전R(<2026-10) | 최대 낙폭R | 최대 연속 손실 | 비용 전R | 같은 1분봉 손절 | 기준 |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for tf, nm in TFS:
+        for tag, lab in [("", "BEST"), FILT[tf]]:
+            g = pd.read_csv(os.path.join(ROOT, f"bt_best_taf{tag}_{tf}_trades.csv"))
+            g = g[g.t.notna()].copy()
+            g["Rc"] = [cost_R(r, tf * 60000) for r in g.itertuples()]
+            s = stats(g)
+            ok = s["R"] >= 0.15 and s["RF"] > 0 and s["RB"] > 0 and s["n"] >= 50
+            lab2 = lab if tag == "" else f"BEST+{lab}"
+            md.append(f"| {nm} | {lab2} | {s['n']} | {s['win']} | {s['R']} | {s['RF']} | {s['RB']} | {s['Rpre']} | {s['mdd']} | {s['maxL']} | "
+                      f"{s['Rmodel']} | {s['amb']} | {'통과' if ok else '탈락'} |")
+            rows.append(dict(tf=tf, cfg=lab2, **s, passed=ok))
+    md.append("\n비용 전R = 수정 모델의 수수료 0.04%만 반영한 R. 앞/뒤 절반 = 2023-06-26 기준.")
+    open(os.path.join(ROOT, "bt_final_summary.md"), "w").write("\n".join(md) + "\n")
+    pd.DataFrame(rows).to_csv(os.path.join(ROOT, "bt_final_summary.csv"), index=False)
+    print("\n".join(md))
