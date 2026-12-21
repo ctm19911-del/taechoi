@@ -13,7 +13,7 @@
 - 수수료: 진입·청산 각 0.04% (체결 금액 기준).
 - R = 손익 / 체결된 물량의 처음 SL까지 위험 합계 (체결 물량 전부 처음 SL에 손절되면 -1R).
 """
-import csv, os, sys
+import csv, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cuong import Sim
 import startexp
@@ -118,7 +118,8 @@ def trade(s, ev, close=None):
                 lossPct=round(s.lossPct(), 4), top=round(s.top, 1), bot=round(s.bot, 1), sl0=round(s.sl0, 1),
                 tp1=round(s.tp1, 1), tp2=round(s.tp2, 1), e1=round(s.z1, 2), e2=round(s.mid, 2), e3=round(s.z2, 2),
                 tp1_0=round(tp1_0, 2) if tp1_0 else None, tp2_0=round(tp2_0, 2) if tp2_0 else None, fills=len(filled), tp1Hit=int(tp1T is not None),
-                end=endTxt, fillBarTp=int(fillBarTp), R=round(R, 4))
+                end=endTxt, fillBarTp=int(fillBarTp), R=round(R, 4), sl0x=s.sl0,
+                ev=json.dumps(ev, ensure_ascii=False) if os.environ.get("EV") else "")
 
 
 if __name__ == "__main__":
