@@ -366,3 +366,12 @@ def evaluate_ab(cfg, rule, mode="merge", use_grade=False, shared=False):
         return S.evaluate(cfg, verbose=False)
     finally:
         S.snapshots = orig
+
+
+def by_version(res):
+    """채점 두 줄: (a) v2 표본 (b) 전체. res = score.evaluate 결과 행."""
+    ver = {r["id"]: r.get("version", "") for r in S.read("samples.csv")}
+    a = [r for r in res if ver.get(r["id"]) == "v2"]
+    f = lambda rs: f"{sum(r['all'] for r in rs)}/{len(rs)} (가격 {sum(r['price'] for r in rs)})"
+    old = [r for r in res if ver.get(r["id"]) == "v0.9"]
+    return f"(a) v2 {f(a)} | (b) 전체 {f(res)} | 구버전 v0.9 {f(old)}"
