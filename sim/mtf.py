@@ -262,3 +262,107 @@ def evaluate_inject(cfg, rule, verbose=False):
         return S.evaluate(cfg, verbose=verbose)
     finally:
         S.snapshots = orig
+
+
+# ---- A 실험: TF 묶음 공통 포지션 1개 / 등급 순 선택 ----
+_T240 = None
+
+
+def trend_at(t):
+    """큰 방향: t 이전에 끝난 마지막 4시간봉 종가 vs 그 20봉 단순이평 (+1/-1)."""
+    global _T240
+    if _T240 is None:
+        b = load("240")
+        _T240 = ([x[0] for x in b], [x[4] for x in b])
+    ts, cs = _T240
+    import bisect
+    i = bisect.bisect_right(ts, t - 240 * 60000) - 1
+    if i < 20:
+        return 0
+    ma = sum(cs[i - 19:i + 1]) / 20
+    return 1 if cs[i] > ma else -1
+
+
+def grade(o, tr, lossCut=0.5, rrCut=2.0):
+    """3 = 💎💎💎(추세 같음 + 손익비·로스 좋음), 2 = 💎(로스 기준 충족), 1 = ⚡(역추세·로스 짧음·fast)."""
+    if o.fast or o.lossPct() < lossCut or (tr != 0 and o.dir != tr):
+        return 1
+    rr = getattr(o, "rr", None) or 0
+    return 3 if (tr == o.dir and rr >= rrCut) else 2
+
+
+def repick(sim, use_grade=False, shared=False):
+    base_live = sim.live
+
+    def f_pick(self):
+        c = self.cfg
+        lv = list(base_live())
+        if shared:  # 묶음 안 포지션은 하나: 먼저 체결된 박스만 체결로, 나머지는 체결 0으로 표시
+            filled = [o for o in lv if o.fills > 0]
+            if len(filled) > 1:
+                keep = min(filled, key=lambda o: (o.fillT or 0))
+                lv = [o if (o.fills == 0 or o is keep) else _zero(o) for o in lv]
+        tr = trend_at(self.t) if use_grade else 0
+        snap, snapM = [None, None], [0, 0]
+        self.shown = []
+        posS, posIdx = None, -1
+        for i, o in enumerate(lv):
+            if o.fills > 0 and (posS is None or nz(o.fillBar, -1) >= nz(posS.fillBar, -1)):
+                posS, posIdx = o, i
+
+        def key(o):
+            d = abs(self.close - (o.z1 + o.z2) / 2)
+            return (-grade(o, tr), -(o.H - o.L), d) if use_grade else (d,)
+        for i, o in enumerate(lv):
+            rank = sum(1 for o2 in lv if o2 is not o and o2.dir == o.dir and o2.fills == 0 and key(o2) < key(o))
+            pg = c["posGray"]
+            if posS is None or (o.fills == 0 and (pg == 0 or (pg == 1 and posS.dir != o.dir))):
+                mode = 1 if rank < c["maxShow"] else 0
+            elif o.fills > 0:
+                mode = 1 if i == posIdx else 0
+            else:
+                mode = 2 if c["showRef"] and rank < c["maxShow"] else 0
+            if mode > 0:
+                self.shown.append((o, mode))
+                si = 0 if o.dir == 1 else 1
+                if snap[si] is None or (mode == 1 and snapM[si] == 2):
+                    snap[si], snapM[si] = o, mode
+        return snap, snapM, lv
+
+    sim.f_pick = types.MethodType(f_pick, sim)
+    return sim
+
+
+def _zero(o):
+    z = copy.copy(o)
+    z.fills, z.fillBar, z.fillT = 0, None, None
+    return z
+
+
+from cuong import nz  # noqa: E402
+
+
+def evaluate_ab(cfg, rule, mode="merge", use_grade=False, shared=False):
+    orig = S.snapshots
+
+    def snaps(cfg_, tf, times, start=None, sym="BTCUSDT"):
+        if str(tf).endswith("s"):
+            out = orig(cfg_, tf, times, start, sym)
+        else:
+            hs = [h for h in RULES[rule](str(tf)) if C.os.path.exists(C.os.path.join(C.DATA, f"{sym}_{C.TF_FILE[h]}.csv"))]
+            if mode == "inject":
+                out = snapshots_inject(cfg_, tf, times, hs, start, sym)
+            else:
+                out = orig(cfg_, tf, times, start, sym)
+                hst = {h: htf_states(cfg_, h, times, sym) for h in hs}
+                for t, s in out.items():
+                    combine(s, [(h, hst[h][t]) for h in hs])
+        for s in out.values():
+            repick(s, use_grade, shared)
+        return out
+
+    S.snapshots = snaps
+    try:
+        return S.evaluate(cfg, verbose=False)
+    finally:
+        S.snapshots = orig
